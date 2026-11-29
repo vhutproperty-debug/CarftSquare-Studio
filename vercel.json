@@ -3,6 +3,10 @@
     {
       "path": "/api/ops/followups/tick",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/ops/whatsapp/projects/backfill",
+      "schedule": "20 7 * * *"
     }
   ]
 }

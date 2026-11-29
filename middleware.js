@@ -20,6 +20,7 @@ const PUBLIC_AUTH_PATHS = new Set([
 const CRON_AUTH_PATHS = new Set([
   '/api/ops/followups/tick',
   '/api/ops/whatsapp/templates/sync',
+  '/api/ops/whatsapp/projects/backfill',
   '/api/ops/ads/insights/sync',
   '/api/research/scheduler/tick',
 ]);

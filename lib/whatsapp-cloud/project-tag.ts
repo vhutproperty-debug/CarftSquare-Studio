@@ -1,7 +1,6 @@
 import type { Db } from 'mongodb';
 import {
   WA_CONVERSATIONS_COLLECTION,
-  ensureWaConversationIndexes,
   getConversationById,
 } from '@/lib/whatsapp-cloud/conversation-store';
 import {
@@ -14,21 +13,14 @@ import {
 import type { WaMessage } from '@/lib/whatsapp-cloud/types';
 
 const WA_MESSAGES = 'wa_messages';
-const BACKFILL_BATCH = 200;
-
-const inflight = new WeakMap<object, Promise<number>>();
-const appliedMapSignatures = new WeakMap<object, string>();
+const BATCH_CAP = 50;
+const RUN_BATCH_CAP = 15;
 
 type TagInput = {
   templateName: string;
   sentAt: string;
   repliedAfterTemplate?: boolean;
 };
-
-function mapSignature(): string {
-  const entries = Object.entries(templateProjectMap()).sort(([a], [b]) => a.localeCompare(b));
-  return JSON.stringify(entries);
-}
 
 /**
  * Record the last outbound template on the conversation and the project it maps to.
@@ -108,64 +100,112 @@ function repliedAfter(messages: StoredMessage[], sentAt: string): boolean {
   ));
 }
 
-async function backfillMissing(db: Db): Promise<number> {
-  await ensureWaConversationIndexes(db);
-  let updated = 0;
-  for (let batch = 0; batch < 25; batch += 1) {
-    const pending = await db.collection(WA_CONVERSATIONS_COLLECTION)
-      .find({ projectInferredAt: { $exists: false } }, { projection: { _id: 0, id: 1 } })
-      .limit(BACKFILL_BATCH)
-      .toArray();
-    if (!pending.length) break;
-    const ids = pending
-      .map((row) => String((row as { id?: string }).id || ''))
-      .filter(Boolean);
-    const messages = ids.length
-      ? await db.collection(WA_MESSAGES).find({ conversationId: { $in: ids } }).toArray() as unknown as StoredMessage[]
-      : [];
-    const byConversation = new Map<string, StoredMessage[]>();
-    for (const message of messages) {
-      const id = message.conversationId;
-      if (!id) continue;
-      const list = byConversation.get(id) || [];
-      list.push(message);
-      byConversation.set(id, list);
-    }
-    const now = new Date().toISOString();
-    for (const id of ids) {
-      const rows = byConversation.get(id) || [];
-      const latest = latestTemplate(rows);
-      if (!latest) {
-        await db.collection(WA_CONVERSATIONS_COLLECTION).updateOne(
-          { id },
-          { $set: { projectInferredAt: now } },
-        );
-        updated += 1;
-        continue;
-      }
-      await applyConversationProjectTag(db, id, {
-        templateName: latest.name,
-        sentAt: latest.sentAt,
-        repliedAfterTemplate: repliedAfter(rows, latest.sentAt),
-      });
-      updated += 1;
-    }
-    if (pending.length < BACKFILL_BATCH) break;
-  }
-  return updated;
+const MESSAGE_PROJECTION = {
+  _id: 0,
+  conversationId: 1,
+  direction: 1,
+  bodyText: 1,
+  messageType: 1,
+  templateName: 1,
+  createdAt: 1,
+  'rawMessage.message': 1,
+  'rawMessage.raw_template': 1,
+};
+
+function clampBatch(limit: number | undefined, fallback: number): number {
+  const requested = Number(limit);
+  const size = Number.isFinite(requested) && requested > 0 ? requested : fallback;
+  return Math.min(Math.floor(size), BATCH_CAP);
 }
 
-/** Re-read stored template names when the map changes, so new projects apply without a rescan. */
-async function remapStoredTemplates(db: Db): Promise<number> {
+/**
+ * Tag at most `limit` conversations that have not been inferred yet.
+ * Reads projected message fields and writes only the optional project fields.
+ * The inbox list does not call this.
+ */
+export async function backfillConversationProjectsBatch(
+  db: Db,
+  limit = 40,
+): Promise<{ updated: number; done: boolean }> {
+  const size = clampBatch(limit, 40);
+  const pending = await db.collection(WA_CONVERSATIONS_COLLECTION)
+    .find(
+      { projectInferredAt: { $exists: false } },
+      { projection: { _id: 0, id: 1 } },
+    )
+    .limit(size)
+    .toArray() as unknown as Array<{ id?: string }>;
+  if (!pending.length) return { updated: 0, done: true };
+
+  const ids = pending.map((row) => String(row.id || '')).filter(Boolean);
+  const messages = ids.length
+    ? await db.collection(WA_MESSAGES).find(
+      { conversationId: { $in: ids } },
+      { projection: MESSAGE_PROJECTION },
+    ).toArray() as unknown as StoredMessage[]
+    : [];
+  const byConversation = new Map<string, StoredMessage[]>();
+  for (const message of messages) {
+    if (!message.conversationId) continue;
+    const list = byConversation.get(message.conversationId) || [];
+    list.push(message);
+    byConversation.set(message.conversationId, list);
+  }
+
+  const now = new Date().toISOString();
+  let updated = 0;
+  for (const id of ids) {
+    const rows = byConversation.get(id) || [];
+    const latest = latestTemplate(rows);
+    if (!latest) {
+      await db.collection(WA_CONVERSATIONS_COLLECTION).updateOne(
+        { id },
+        { $set: { projectInferredAt: now } },
+      );
+    } else {
+      const project = projectForTemplate(latest.name);
+      await db.collection(WA_CONVERSATIONS_COLLECTION).updateOne(
+        { id },
+        {
+          $set: {
+            project,
+            projectTemplate: latest.name,
+            projectTemplateAt: latest.sentAt,
+            projectInferredAt: now,
+            repliedAfterTemplate: repliedAfter(rows, latest.sentAt),
+          },
+        },
+      );
+    }
+    updated += 1;
+  }
+  return { updated, done: pending.length < size };
+}
+
+/**
+ * Apply a newly added template mapping to a limited set of conversations
+ * whose stored template did not map to a project yet.
+ */
+export async function remapStoredProjectsBatch(
+  db: Db,
+  limit = 40,
+): Promise<number> {
+  const names = Object.keys(templateProjectMap());
+  if (!names.length) return 0;
+  const size = clampBatch(limit, 40);
   const rows = await db.collection(WA_CONVERSATIONS_COLLECTION)
-    .find({}, { projection: { _id: 0, id: 1, project: 1, projectTemplate: 1 } })
-    .toArray() as unknown as Array<{ id?: string; project?: string | null; projectTemplate?: string | null }>;
+    .find(
+      { project: null, projectTemplate: { $in: names } },
+      { projection: { _id: 0, id: 1, projectTemplate: 1 } },
+    )
+    .limit(size)
+    .toArray() as unknown as Array<{ id?: string; projectTemplate?: string | null }>;
   let updated = 0;
   for (const row of rows) {
     const templateName = row.projectTemplate?.trim();
     if (!row.id || !templateName) continue;
     const project = projectForTemplate(templateName);
-    if ((row.project || null) === project) continue;
+    if (!project) continue;
     await db.collection(WA_CONVERSATIONS_COLLECTION).updateOne(
       { id: row.id },
       { $set: { project } },
@@ -176,24 +216,30 @@ async function remapStoredTemplates(db: Db): Promise<number> {
 }
 
 /**
- * Fill project on conversations that have not been inferred yet, then refresh
- * stored projects when the template map changes. Never deletes conversations,
- * messages, or unrelated fields.
+ * Cron-sized catch-up. Caps both the page size and the number of pages so one
+ * invocation cannot scan the whole message store.
  */
-export function syncConversationProjects(db: Db): Promise<number> {
-  const current = inflight.get(db);
-  if (current) return current;
-  const run = (async () => {
-    const updated = await backfillMissing(db);
-    const signature = mapSignature();
-    if (appliedMapSignatures.get(db) !== signature) {
-      await remapStoredTemplates(db);
-      appliedMapSignatures.set(db, signature);
+export async function runConversationProjectBackfill(
+  db: Db,
+  options: { batchSize?: number; maxBatches?: number; budgetMs?: number } = {},
+): Promise<{ updated: number; remapped: number; batches: number; done: boolean }> {
+  const batchSize = clampBatch(options.batchSize, 40);
+  const maxBatches = Math.min(Math.max(Math.floor(Number(options.maxBatches) || 8), 1), RUN_BATCH_CAP);
+  const budgetMs = Math.min(Math.max(Number(options.budgetMs) || 20_000, 1_000), 45_000);
+  const started = Date.now();
+  let updated = 0;
+  let batches = 0;
+  let done = false;
+  for (; batches < maxBatches; batches += 1) {
+    if (batches > 0 && Date.now() - started > budgetMs) break;
+    const result = await backfillConversationProjectsBatch(db, batchSize);
+    updated += result.updated;
+    if (result.done) {
+      done = true;
+      batches += 1;
+      break;
     }
-    return updated;
-  })().finally(() => {
-    inflight.delete(db);
-  });
-  inflight.set(db, run);
-  return run;
+  }
+  const remapped = await remapStoredProjectsBatch(db, batchSize);
+  return { updated, remapped, batches, done };
 }

@@ -3,6 +3,7 @@
  * Run: yarn test:wa-project-replies
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { Db } from 'mongodb';
 import { NextRequest } from 'next/server';
 import { authorizeWhatsAppReplies } from '../lib/ops/whatsapp/replies-auth';
@@ -13,9 +14,13 @@ import {
   templateNameFromOutbound,
   templateProjectMap,
 } from '../lib/whatsapp-cloud/project-map';
-import { syncConversationProjects } from '../lib/whatsapp-cloud/project-tag';
+import {
+  backfillConversationProjectsBatch,
+  remapStoredProjectsBatch,
+  runConversationProjectBackfill,
+} from '../lib/whatsapp-cloud/project-tag';
 import { listInboxProjects, listWhatsAppReplies, parseRepliesSince } from '../lib/whatsapp-cloud/replies';
-import { isOpsTokenReadPath, middleware } from '../middleware.js';
+import { isCronAuthPath, isOpsTokenReadPath, middleware } from '../middleware.js';
 import { createMemoryDb } from './lib/memory-db';
 
 const ADMIN_AUTH_ERROR = 'Admin authentication required.';
@@ -298,8 +303,9 @@ async function main() {
     });
 
     const beforeMessages = (await messages.find({}).toArray()).length;
-    const updated = await syncConversationProjects(db);
-    assert.equal(updated, 7);
+    const updated = await runConversationProjectBackfill(db, { batchSize: 20, maxBatches: 5 });
+    assert.equal(updated.updated, 7);
+    assert.equal(updated.done, true);
     assert.equal((await messages.find({}).toArray()).length, beforeMessages);
     assert.equal((await db.collection('do_not_delete').find({}).toArray()).length, 1);
 
@@ -326,8 +332,9 @@ async function main() {
     assert.equal(plain?.keepMe, 'yes');
     assert.ok(plain?.projectInferredAt);
 
-    const second = await syncConversationProjects(db);
-    assert.equal(second, 0);
+    const second = await runConversationProjectBackfill(db, { batchSize: 20, maxBatches: 2 });
+    assert.equal(second.updated, 0);
+    assert.equal(second.done, true);
     assert.equal((await col.findOne({ id: 'asha' }))?.project, 'Transcon Triumph');
     assert.equal((await messages.find({}).toArray()).length, beforeMessages);
 
@@ -340,7 +347,7 @@ async function main() {
     assert.deepEqual(both.map((row) => row.id).sort(), ['asha', 'nina', 'rohit']);
     const metrics = await getWaConversationMetrics(db);
     assert.equal(metrics.replied, repliedThreads.length);
-    const projects = await listInboxProjects(db);
+    const projects = listInboxProjects();
     assert.ok(projects.includes('Transcon Triumph'));
     assert.equal(projects.includes(''), false);
 
@@ -475,29 +482,61 @@ async function main() {
       normalizedPhone: '9876500000',
       createdAt: '2026-11-18T09:00:00.000Z',
     }));
-    await syncConversationProjects(envDb);
+    const westBatch = await backfillConversationProjectsBatch(envDb, 10);
+    assert.equal(westBatch.updated, 1);
     assert.equal((await envDb.collection('wa_conversations').findOne({ id: 'west' }))?.project, null);
     process.env.WA_TEMPLATE_PROJECTS = JSON.stringify({
       cs_72west_owner_outreach: '72 West',
       cs_34park_owner_rent_v1: '34 Park',
     });
-    await syncConversationProjects(envDb);
+    const remapped = await remapStoredProjectsBatch(envDb, 10);
+    assert.equal(remapped, 1);
     const west = await envDb.collection('wa_conversations').findOne({ id: 'west' });
     assert.equal(west?.project, '72 West');
     assert.equal(west?.projectTemplate, 'cs_72west_owner_outreach');
     assert.equal(west?.repliedAfterTemplate, false);
     assert.equal(west?.keepMe, 'yes');
     assert.equal((await envDb.collection('wa_messages').find({}).toArray()).length, 2);
-    const named = await listInboxProjects(envDb);
+    const named = listInboxProjects();
     assert.ok(named.includes('72 West'));
     assert.ok(named.includes('34 Park'));
     assert.ok(named.includes('Transcon Triumph'));
+
+    const limitedDb = createMemoryDb() as unknown as Db;
+    for (let i = 0; i < 55; i += 1) {
+      const phone = `97${String(i).padStart(8, '0')}`;
+      await limitedDb.collection('wa_conversations').insertOne(conversation(`limit-${i}`, phone));
+    }
+    const capped = await backfillConversationProjectsBatch(limitedDb, 500);
+    assert.equal(capped.updated, 50);
+    assert.equal(capped.done, false);
+    const stillPending = await limitedDb.collection('wa_conversations')
+      .find({ projectInferredAt: { $exists: false } })
+      .toArray();
+    assert.equal(stillPending.length, 5);
+
+    for (const file of [
+      'app/api/ops/whatsapp/conversations/route.ts',
+      'app/api/ops/whatsapp/conversations/[id]/messages/route.ts',
+      'app/api/ops/whatsapp/status/route.ts',
+      'app/api/ops/whatsapp/replies/route.ts',
+    ]) {
+      const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+      assert.equal(source.includes('syncConversationProjects'), false, file);
+      assert.equal(source.includes('runConversationProjectBackfill'), false, file);
+      assert.equal(source.includes('backfillConversationProjectsBatch'), false, file);
+    }
+    const backfillRoute = readFileSync(new URL('../app/api/ops/whatsapp/projects/backfill/route.ts', import.meta.url), 'utf8');
+    assert.equal(backfillRoute.includes('runConversationProjectBackfill'), true);
+    assert.equal(backfillRoute.includes('authorizeCron'), true);
 
     assert.equal(isOpsTokenReadPath('/api/ops/whatsapp/replies', 'GET'), true);
     assert.equal(isOpsTokenReadPath('/api/ops/whatsapp/replies/', 'GET'), true);
     assert.equal(isOpsTokenReadPath('/api/ops/whatsapp/replies', 'POST'), false);
     assert.equal(isOpsTokenReadPath('/api/ops/whatsapp/replies/extra', 'GET'), false);
     assert.equal(isOpsTokenReadPath('/api/ops/whatsapp/conversations', 'GET'), false);
+    assert.equal(isCronAuthPath('/api/ops/whatsapp/projects/backfill'), true);
+    assert.equal(isCronAuthPath('/api/ops/whatsapp/projects/backfill/'), true);
 
     const open = await middleware(request('/api/ops/whatsapp/replies', {
       method: 'GET',

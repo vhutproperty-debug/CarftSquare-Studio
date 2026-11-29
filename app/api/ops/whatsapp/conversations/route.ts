@@ -6,7 +6,6 @@ import {
   getWaConversationMetrics,
   listWaConversations,
 } from '@/lib/whatsapp-cloud/conversation-query';
-import { syncConversationProjects } from '@/lib/whatsapp-cloud/project-tag';
 import { listInboxProjects } from '@/lib/whatsapp-cloud/replies';
 import { getWaDatabase } from '@/lib/whatsapp-cloud/webhook-store';
 import type { WaMatchStatus } from '@/lib/whatsapp-cloud/types';
@@ -31,7 +30,6 @@ export async function GET(request: Request) {
 
   try {
     const db = await getWaDatabase();
-    await syncConversationProjects(db);
     const project = searchParams.get('project')?.trim() || undefined;
     const [conversations, metrics, projects] = await Promise.all([
       listWaConversations(db, {
@@ -43,7 +41,7 @@ export async function GET(request: Request) {
         limit: Number(searchParams.get('limit') || 200),
       }),
       getWaConversationMetrics(db),
-      listInboxProjects(db),
+      listInboxProjects(),
     ]);
 
     await logOpsActivity({
