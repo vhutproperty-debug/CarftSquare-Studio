@@ -59,7 +59,7 @@ export function summarizeInboxThread(
     displayName,
     displayProject: projects.join(' · '),
     phoneLabel,
-    unit: units.join(' · '),
+    unit: units.join(', '),
     role: (picked?.role || '') as WhatsAppContactRole | '',
     source: picked?.source || '',
     campaign: picked?.campaign || '',

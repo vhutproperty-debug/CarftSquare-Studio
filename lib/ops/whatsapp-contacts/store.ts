@@ -118,6 +118,7 @@ export async function listContactProjects(db: Db): Promise<string[]> {
     .sort((a, b) => a.localeCompare(b));
 }
 
+/** Phones whose contact name or internal unit matches the inbox search. One query. */
 export async function listContactPhonesForName(db: Db, name: string): Promise<string[]> {
   await ensureWhatsAppInboxContactIndexes(db);
   const needle = name.trim();
@@ -125,7 +126,12 @@ export async function listContactPhonesForName(db: Db, name: string): Promise<st
   const pattern = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const docs = await db.collection(WA_INBOX_CONTACTS_COLLECTION)
     .find(
-      { name: { $regex: pattern, $options: 'i' } },
+      {
+        $or: [
+          { name: { $regex: pattern, $options: 'i' } },
+          { unit: { $regex: pattern, $options: 'i' } },
+        ],
+      },
       { projection: { _id: 0, normalizedPhone: 1, threadPhone: 1 } },
     )
     .limit(100)
