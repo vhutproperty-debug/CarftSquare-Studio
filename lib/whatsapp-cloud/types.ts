@@ -158,8 +158,27 @@ export type WaConversation = {
   projectInferredAt?: string | null;
   /** True when at least one inbound message arrived after projectTemplateAt. */
   repliedAfterTemplate?: boolean;
+  /** WhatsApp profile name from the inbound contacts payload. Never required. */
+  profileName?: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+/** Ops-only inbox labels. `unit` must not be copied into an outbound message. */
+export type InboxContactSummary = {
+  displayName: string;
+  displayProject: string;
+  phoneLabel: string;
+  unit: string;
+  role: '' | 'Primary' | 'Additional';
+  source: string;
+  campaign: string;
+  contactMatched: boolean;
+  nameSource: 'contact' | 'record' | 'profile' | 'phone';
+};
+
+export type WaInboxConversation = WaConversation & {
+  inbox: InboxContactSummary;
 };
 
 export type WaMessage = {

@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { formatPhoneDisplay } from '@/lib/ops/phone';
-import type { WaConversation, WaLinkCandidate, WaMessage } from '@/lib/whatsapp-cloud/types';
+import Link from 'next/link';
+import { useOpsRole } from '@/components/ops/OpsActor';
+import type { WaInboxConversation, WaLinkCandidate, WaMessage } from '@/lib/whatsapp-cloud/types';
 
 type Metrics = {
   total: number;
@@ -22,7 +23,7 @@ type TemplateOption = {
   bodyVariableCount: number;
 };
 
-function matchLabel(status: WaConversation['matchStatus']) {
+function matchLabel(status: WaInboxConversation['matchStatus']) {
   switch (status) {
     case 'matched':
       return 'Matched';
@@ -48,18 +49,37 @@ function ProjectBadge({ project, selected = false }: { project?: string | null; 
   );
 }
 
+function threadTitle(conversation: WaInboxConversation) {
+  return conversation.inbox?.displayName || conversation.profileName || conversation.normalizedPhone;
+}
+
+function threadProject(conversation: WaInboxConversation) {
+  return conversation.inbox?.displayProject || conversation.project || '';
+}
+
+function threadPhone(conversation: WaInboxConversation) {
+  return conversation.inbox?.phoneLabel || conversation.normalizedPhone;
+}
+
+function rowStatus(conversation: WaInboxConversation) {
+  if (conversation.inbox?.contactMatched) return 'Matched';
+  return matchLabel(conversation.matchStatus);
+}
+
 export default function WhatsAppInbox() {
+  const role = useOpsRole();
+  const canImport = role === 'admin' || role === 'super_admin';
   const [filter, setFilter] = useState<FilterId>('all');
   const [project, setProject] = useState('');
   const [projects, setProjects] = useState<string[]>([]);
   const [search, setSearch] = useState('');
-  const [conversations, setConversations] = useState<WaConversation[]>([]);
+  const [conversations, setConversations] = useState<WaInboxConversation[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<WaMessage[]>([]);
-  const [selected, setSelected] = useState<WaConversation | null>(null);
+  const [selected, setSelected] = useState<WaInboxConversation | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [templateName, setTemplateName] = useState('');
@@ -211,6 +231,11 @@ export default function WhatsAppInbox() {
     <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
       <aside className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+          {canImport && (
+            <Link href="/ops/whatsapp/import" className="rounded-full bg-slate-100 px-3 py-1 text-slate-700">
+              Import contacts
+            </Link>
+          )}
           <button
             type="button"
             className="rounded-full bg-slate-100 px-3 py-1 text-slate-700"
@@ -268,7 +293,7 @@ export default function WhatsAppInbox() {
         />
         {metrics && (
           <p className="mb-3 text-xs text-slate-500">
-            {metrics.total} threads · {metrics.unread} unread · {metrics.replied ?? 0} replied · {metrics.ambiguous} ambiguous
+            {metrics.total} threads · {metrics.unread} unread · {metrics.replied ?? 0} replied · {metrics.matched} matched · {metrics.ambiguous} ambiguous
           </p>
         )}
         {loading && <p className="text-sm text-slate-500">Loading…</p>}
@@ -284,9 +309,11 @@ export default function WhatsAppInbox() {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium">{formatPhoneDisplay(c.normalizedPhone)}</span>
-                  <span className="flex items-center gap-1">
-                    <ProjectBadge project={c.project} selected={selectedId === c.id} />
+                  <span className="truncate font-medium">{threadTitle(c)}</span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <span className={`text-[10px] uppercase tracking-wide ${selectedId === c.id ? 'text-slate-300' : 'text-slate-400'}`}>
+                      {rowStatus(c)}
+                    </span>
                     {c.unreadCount > 0 && (
                       <span className={`rounded-full px-2 text-xs ${selectedId === c.id ? 'bg-white/20' : 'bg-amber-100 text-amber-800'}`}>
                         {c.unreadCount}
@@ -294,12 +321,11 @@ export default function WhatsAppInbox() {
                     )}
                   </span>
                 </div>
-                <div className={`mt-0.5 text-xs ${selectedId === c.id ? 'text-slate-300' : 'text-slate-500'}`}>
-                  {matchLabel(c.matchStatus)}
-                  {c.primaryLink?.label ? ` · ${c.primaryLink.label}` : ''}
-                  {(c as { lastAiInsight?: { intent?: string } }).lastAiInsight?.intent
-                    ? ` · ${(c as { lastAiInsight?: { intent?: string } }).lastAiInsight?.intent}`
-                    : ''}
+                <div className={`mt-0.5 truncate text-xs ${selectedId === c.id ? 'text-slate-300' : 'text-slate-500'}`}>
+                  {threadProject(c) ? <span>{threadProject(c)}</span> : null}
+                  <span className={threadProject(c) ? 'ml-1 text-[11px] opacity-80' : 'text-[11px]'}>
+                    {threadProject(c) ? '· ' : ''}{threadPhone(c)}
+                  </span>
                 </div>
               </button>
             </li>
@@ -315,10 +341,22 @@ export default function WhatsAppInbox() {
             <header className="mb-4 border-b border-slate-100 pb-3">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-semibold text-slate-900">
-                  {formatPhoneDisplay(selected.normalizedPhone)}
+                  {threadTitle(selected)}
                 </h2>
-                <ProjectBadge project={selected.project} />
+                <ProjectBadge project={threadProject(selected)} />
               </div>
+              <p className="mt-1 text-sm text-slate-500">
+                {threadProject(selected) ? <span>{threadProject(selected)}</span> : null}
+                <span className={`${threadProject(selected) ? 'ml-2 ' : ''}text-xs text-slate-400`}>{threadPhone(selected)}</span>
+              </p>
+              {selected.inbox?.unit ? (
+                <p className="mt-1 text-xs text-slate-500">Unit {selected.inbox.unit} · internal, not sent on WhatsApp</p>
+              ) : null}
+              {(selected.inbox?.source || selected.inbox?.campaign) ? (
+                <p className="mt-1 text-xs text-slate-400">
+                  {[selected.inbox?.source, selected.inbox?.campaign].filter(Boolean).join(' · ')}
+                </p>
+              ) : null}
               {selected.projectTemplate && (
                 <p className="mt-1 text-xs text-slate-500">
                   Last template {selected.projectTemplate}
@@ -326,7 +364,7 @@ export default function WhatsAppInbox() {
                 </p>
               )}
               <p className="text-sm text-slate-500">
-                {matchLabel(selected.matchStatus)}
+                {rowStatus(selected)}
                 {selected.primaryLink
                   ? ` · ${selected.primaryLink.entityType} ${selected.primaryLink.label || selected.primaryLink.entityId}`
                   : ''}
