@@ -54,6 +54,9 @@ export function navHrefVisible(role: string | null | undefined, href: string | u
   if (href === '/ops/users' || href.startsWith('/ops/users/')) {
     return role === ROLES.SUPER_ADMIN;
   }
+  if (href === '/ops/whatsapp/import' || href.startsWith('/ops/whatsapp/import/')) {
+    return role === ROLES.SUPER_ADMIN || role === ROLES.ADMIN;
+  }
   if (!role || role === ROLES.SUPER_ADMIN || role === ROLES.ADMIN) {
     return true;
   }

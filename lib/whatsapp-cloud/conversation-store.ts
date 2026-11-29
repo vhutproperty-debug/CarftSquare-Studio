@@ -190,6 +190,21 @@ export async function setConversationManualLink(
   return getConversationById(db, conversationId);
 }
 
+/** Store a WhatsApp profile name. Blank names are ignored and existing names are not cleared. */
+export async function rememberConversationProfileName(
+  db: Db,
+  conversationId: string,
+  profileName: string,
+): Promise<void> {
+  const name = profileName.trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (!conversationId || !name) return;
+  await ensureWaConversationIndexes(db);
+  await db.collection(WA_CONVERSATIONS_COLLECTION).updateOne(
+    { id: conversationId, profileName: { $ne: name } },
+    { $set: { profileName: name } },
+  );
+}
+
 export async function touchConversationMessageMeta(
   db: Db,
   conversationId: string,

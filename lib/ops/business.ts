@@ -242,6 +242,14 @@ export const OPS_NAV_SECTIONS: Array<{
         icon: 'whatsapp',
       },
       {
+        href: '/ops/whatsapp/import',
+        label: 'Import contacts',
+        pillar: 'demand',
+        pipelineStage: 'demand',
+        status: 'active',
+        icon: 'contacts',
+      },
+      {
         href: '/ops/automation',
         label: 'Automation',
         pillar: 'demand',

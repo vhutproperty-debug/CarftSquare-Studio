@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { authResultToResponse } from '@/lib/auth/rbac/guard';
 import { requireOpsViewAccess } from '@/lib/ops/auth';
 import { getConversationById, clearConversationUnread } from '@/lib/whatsapp-cloud/conversation-store';
+import { attachInboxSummaries } from '@/lib/whatsapp-cloud/inbox-summary';
 import { listMessagesForConversation } from '@/lib/whatsapp-cloud/message-query';
 import { getWaDatabase } from '@/lib/whatsapp-cloud/webhook-store';
 
@@ -28,8 +29,9 @@ export async function GET(request: Request, { params }: Params) {
       await clearConversationUnread(db, id);
       conversation.unreadCount = 0;
     }
+    const [annotated] = await attachInboxSummaries(db, [conversation]);
 
-    return NextResponse.json({ conversation, messages });
+    return NextResponse.json({ conversation: annotated, messages });
   } catch (error) {
     console.error('[ops-whatsapp] messages_failed', error instanceof Error ? error.message : error);
     return NextResponse.json({ error: 'Unable to load messages.' }, { status: 500 });

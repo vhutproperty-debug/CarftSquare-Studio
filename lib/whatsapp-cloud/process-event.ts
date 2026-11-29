@@ -1,12 +1,14 @@
 import type { Db } from 'mongodb';
 import { resolveIdentityByPhone } from '@/lib/whatsapp-cloud/identity-match';
 import {
+  rememberConversationProfileName,
   touchConversationMessageMeta,
   updateConversationMatch,
   upsertConversationIdentity,
 } from '@/lib/whatsapp-cloud/conversation-store';
 import { upsertWaMessage } from '@/lib/whatsapp-cloud/message-store';
 import { noteInboundAfterTemplate } from '@/lib/whatsapp-cloud/project-tag';
+import { whatsAppProfileName } from '@/lib/whatsapp-cloud/profile-name';
 import { runInboundMessageAutomations } from '@/lib/whatsapp-cloud/automation';
 import { extractInboundMessageContent } from '@/lib/whatsapp-cloud/inbound-content';
 import {
@@ -221,6 +223,14 @@ async function processInbound(db: Db, event: WaWebhookEvent) {
     normalizedPhone: phoneKey,
     runMatch: !phoneKey.startsWith('invalid:'),
   });
+  const profileName = whatsAppProfileName(event.rawPayload);
+  if (profileName) {
+    try {
+      await rememberConversationProfileName(db, conversation.id, profileName);
+    } catch (error) {
+      console.warn('[whatsapp] profile_name_failed', error instanceof Error ? error.message : error);
+    }
+  }
 
   const { created, message: saved } = await upsertWaMessage(db, {
     conversationId: conversation.id,

@@ -66,6 +66,18 @@ export function isOpsTokenReadPath(pathname, method) {
   return verb === 'GET' && OPS_TOKEN_READ_PATHS.has(normalized);
 }
 
+/**
+ * Contact import carries Authorization: Bearer OPS_API_TOKEN and no admin cookie.
+ * Only this POST path skips the session gate. The route still rejects a missing
+ * or wrong token. The ops upload page uses a separate session-authenticated route.
+ */
+export function isOpsWhatsAppContactImportPath(pathname, method) {
+  const path = String(pathname || '');
+  const normalized = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  return String(method || 'GET').toUpperCase() === 'POST'
+    && normalized === '/api/ops/whatsapp/contacts/import';
+}
+
 function isPublicAuthPath(pathname) {
   return PUBLIC_AUTH_PATHS.has(pathname);
 }
@@ -141,6 +153,7 @@ export async function middleware(request) {
     !isCronAuthPath(pathname)
     && !isOpsProjectUpsertPath(pathname, request.method)
     && !isOpsTokenReadPath(pathname, request.method)
+    && !isOpsWhatsAppContactImportPath(pathname, request.method)
     && (
       isProtectedAdminApi(pathname)
       || isProtectedDataApi(pathname)

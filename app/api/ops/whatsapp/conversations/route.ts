@@ -5,7 +5,9 @@ import { logOpsActivity } from '@/lib/ops/activity/store';
 import {
   getWaConversationMetrics,
   listWaConversations,
+  mergeInboxProjects,
 } from '@/lib/whatsapp-cloud/conversation-query';
+import { listContactProjects } from '@/lib/ops/whatsapp-contacts/store';
 import { listInboxProjects } from '@/lib/whatsapp-cloud/replies';
 import { getWaDatabase } from '@/lib/whatsapp-cloud/webhook-store';
 import type { WaMatchStatus } from '@/lib/whatsapp-cloud/types';
@@ -31,7 +33,7 @@ export async function GET(request: Request) {
   try {
     const db = await getWaDatabase();
     const project = searchParams.get('project')?.trim() || undefined;
-    const [conversations, metrics, projects] = await Promise.all([
+    const [conversations, metrics, contactProjects] = await Promise.all([
       listWaConversations(db, {
         matchStatus,
         unreadOnly: searchParams.get('unreadOnly') === 'true',
@@ -41,8 +43,9 @@ export async function GET(request: Request) {
         limit: Number(searchParams.get('limit') || 200),
       }),
       getWaConversationMetrics(db),
-      listInboxProjects(),
+      listContactProjects(db),
     ]);
+    const projects = mergeInboxProjects(listInboxProjects(), contactProjects);
 
     await logOpsActivity({
       action: 'view_whatsapp_inbox',

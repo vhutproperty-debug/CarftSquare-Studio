@@ -58,6 +58,7 @@ export type OpsActivityAction =
   | 'approve_broker_crm_wave'
   | 'export_broker_crm_wave'
   | 'view_whatsapp_inbox'
+  | 'import_whatsapp_contacts'
   | 'send_whatsapp_template'
   | 'link_whatsapp_conversation'
   | 'schedule_whatsapp_followup'
