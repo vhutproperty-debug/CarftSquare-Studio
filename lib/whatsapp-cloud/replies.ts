@@ -1,17 +1,12 @@
 import type { Db } from 'mongodb';
 import { normalizeContactPhone } from '@/lib/ops/contacts/phone';
 import { isStopKeyword } from '@/lib/whatsapp-cloud/consent';
-import {
-  WA_CONVERSATIONS_COLLECTION,
-  ensureWaConversationIndexes,
-} from '@/lib/whatsapp-cloud/conversation-store';
+import { WA_CONVERSATIONS_COLLECTION } from '@/lib/whatsapp-cloud/conversation-store';
 import { phoneStorageVariants } from '@/lib/whatsapp-cloud/phone';
 import { configuredProjectNames } from '@/lib/whatsapp-cloud/project-map';
-import { syncConversationProjects } from '@/lib/whatsapp-cloud/project-tag';
 import type { WaConversation, WaMessage } from '@/lib/whatsapp-cloud/types';
 
 const WA_MESSAGES = 'wa_messages';
-const SCAN_LIMIT = 1000;
 
 export type WhatsAppReply = {
   contactName: string | null;
@@ -108,12 +103,10 @@ function firstReplyAfter(messages: WaMessage[], sentAt: string): WaMessage | nul
 
 /**
  * First inbound reply after the last outbound template, for conversations
- * whose template maps to a project.
+ * already tagged with a project. Does not scan or backfill the message store.
  */
 export async function listWhatsAppReplies(db: Db, filters: ReplyListFilters = {}): Promise<WhatsAppReply[]> {
-  await syncConversationProjects(db);
-  await ensureWaConversationIndexes(db);
-  const limit = Math.min(Math.max(Number(filters.limit) || 200, 1), 500);
+  const limit = Math.min(Math.max(Number(filters.limit) || 200, 1), 200);
   const query: Record<string, unknown> = {
     hidden: { $ne: true },
     repliedAfterTemplate: true,
@@ -122,8 +115,8 @@ export async function listWhatsAppReplies(db: Db, filters: ReplyListFilters = {}
 
   const conversations = await db.collection(WA_CONVERSATIONS_COLLECTION)
     .find(query, { projection: { _id: 0 } })
-    .sort({ lastInboundAt: -1, updatedAt: -1 })
-    .limit(SCAN_LIMIT)
+    .sort({ lastMessageAt: -1 })
+    .limit(limit)
     .toArray() as unknown as WaConversation[];
 
   const tagged = conversations.filter((conversation) => (
@@ -135,7 +128,10 @@ export async function listWhatsAppReplies(db: Db, filters: ReplyListFilters = {}
 
   const ids = tagged.map((conversation) => conversation.id);
   const messages = await db.collection(WA_MESSAGES)
-    .find({ conversationId: { $in: ids }, direction: 'inbound' })
+    .find(
+      { conversationId: { $in: ids }, direction: 'inbound' },
+      { projection: { _id: 0, id: 1, conversationId: 1, direction: 1, bodyText: 1, createdAt: 1 } },
+    )
     .toArray() as unknown as WaMessage[];
   const byConversation = new Map<string, WaMessage[]>();
   for (const message of messages) {
@@ -167,12 +163,7 @@ export async function listWhatsAppReplies(db: Db, filters: ReplyListFilters = {}
   return replies.slice(0, limit);
 }
 
-export async function listInboxProjects(db: Db): Promise<string[]> {
-  await ensureWaConversationIndexes(db);
-  const stored = await db.collection(WA_CONVERSATIONS_COLLECTION).distinct('project');
-  const names = new Set<string>(configuredProjectNames());
-  for (const value of stored) {
-    if (typeof value === 'string' && value.trim()) names.add(value.trim());
-  }
-  return [...names].sort((a, b) => a.localeCompare(b));
+/** Project names from the template map. No collection scan. */
+export function listInboxProjects(): string[] {
+  return configuredProjectNames();
 }
