@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useOpsRole } from '@/components/ops/OpsActor';
+import { inboxRowSubtitle } from '@/lib/whatsapp-cloud/inbox-row';
 import type { WaInboxConversation, WaLinkCandidate, WaMessage } from '@/lib/whatsapp-cloud/types';
 
 type Metrics = {
@@ -59,6 +60,14 @@ function threadProject(conversation: WaInboxConversation) {
 
 function threadPhone(conversation: WaInboxConversation) {
   return conversation.inbox?.phoneLabel || conversation.normalizedPhone;
+}
+
+function threadSubtitle(conversation: WaInboxConversation) {
+  return inboxRowSubtitle({
+    project: threadProject(conversation),
+    unit: conversation.inbox?.unit,
+    phone: threadPhone(conversation),
+  });
 }
 
 function rowStatus(conversation: WaInboxConversation) {
@@ -288,7 +297,8 @@ export default function WhatsAppInbox() {
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search phone…"
+          placeholder="Search name, unit, or phone…"
+          aria-label="Search name, unit, or phone"
           className="mb-3 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
         />
         {metrics && (
@@ -322,10 +332,7 @@ export default function WhatsAppInbox() {
                   </span>
                 </div>
                 <div className={`mt-0.5 truncate text-xs ${selectedId === c.id ? 'text-slate-300' : 'text-slate-500'}`}>
-                  {threadProject(c) ? <span>{threadProject(c)}</span> : null}
-                  <span className={threadProject(c) ? 'ml-1 text-[11px] opacity-80' : 'text-[11px]'}>
-                    {threadProject(c) ? '· ' : ''}{threadPhone(c)}
-                  </span>
+                  {threadSubtitle(c)}
                 </div>
               </button>
             </li>

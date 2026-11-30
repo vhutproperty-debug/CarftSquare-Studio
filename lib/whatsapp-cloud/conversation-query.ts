@@ -69,10 +69,8 @@ export async function listWaConversations(
       { 'primaryLink.label': { $regex: search, $options: 'i' } },
       { profileName: { $regex: search, $options: 'i' } },
     ];
-    if (/[a-z]/i.test(search)) {
-      const phones = await listContactPhonesForName(db, search);
-      if (phones.length) ors.push({ normalizedPhone: { $in: phones } });
-    }
+    const phones = await listContactPhonesForName(db, search);
+    if (phones.length) ors.push({ normalizedPhone: { $in: phones } });
     clauses.push({ $or: ors });
   }
 

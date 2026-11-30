@@ -20,6 +20,7 @@ import {
   mergeInboxProjects,
 } from '../lib/whatsapp-cloud/conversation-query';
 import { rememberConversationProfileName } from '../lib/whatsapp-cloud/conversation-store';
+import { inboxRowSubtitle } from '../lib/whatsapp-cloud/inbox-row';
 import { whatsAppProfileName } from '../lib/whatsapp-cloud/profile-name';
 import { isOpsWhatsAppContactImportPath, middleware } from '../middleware.js';
 import { createMemoryDb } from './lib/memory-db';
@@ -163,7 +164,23 @@ async function main() {
   assert.equal(alpana?.inbox.displayName, 'Alpana M.');
   assert.equal(alpana?.inbox.displayProject, 'Transcon Triumph · 72 West');
   assert.equal(alpana?.inbox.phoneLabel, '+91 99208 32421');
-  assert.equal(alpana?.inbox.unit, 'A-1204 · B-2');
+  assert.equal(alpana?.inbox.unit, 'A-1204, B-2');
+  assert.equal(
+    inboxRowSubtitle({
+      project: alpana?.inbox.displayProject,
+      unit: alpana?.inbox.unit,
+      phone: alpana?.inbox.phoneLabel,
+    }),
+    'Transcon Triumph · 72 West · A-1204, B-2 · +91 99208 32421',
+  );
+  assert.equal(
+    inboxRowSubtitle({ project: 'Transcon Triumph', unit: 'A-1605', phone: '+91 99208 32421' }),
+    'Transcon Triumph · A-1605 · +91 99208 32421',
+  );
+  assert.equal(
+    inboxRowSubtitle({ project: 'Transcon Triumph', unit: 'A-1605, B-201', phone: '+91 99208 32421' }),
+    'Transcon Triumph · A-1605, B-201 · +91 99208 32421',
+  );
   assert.equal(alpana?.inbox.contactMatched, true);
   assert.equal(alpana?.inbox.nameSource, 'contact');
   assert.equal(alpana?.inbox.displayName.includes('A-1204'), false);
@@ -193,6 +210,10 @@ async function main() {
   assert.deepEqual(unread.map((row) => row.id), ['alpana']);
   const byName = await listWaConversations(db, { search: 'Alpana' });
   assert.deepEqual(byName.map((row) => row.id), ['alpana']);
+  const byUnit = await listWaConversations(db, { search: 'A-1204' });
+  assert.deepEqual(byUnit.map((row) => row.id), ['alpana']);
+  const byUnitCase = await listWaConversations(db, { search: 'a-1204' });
+  assert.deepEqual(byUnitCase.map((row) => row.id), ['alpana']);
 
   const metrics = await getWaConversationMetrics(db);
   assert.equal(metrics.total, 3);
