@@ -20,6 +20,7 @@ export default function Footer() {
             <h4 className="font-black text-slate-950 mb-3">Services</h4>
             <ul className="space-y-2 text-sm text-slate-500">
               <li><a href="/estimate" className="hover:text-orange-600">AI Interior Estimate</a></li>
+              <li><a href="/interiors" className="hover:text-orange-600">Interiors</a></li>
               <li><a href="#services" className="hover:text-orange-600">Interior Services</a></li>
               <li><a href="/rental-interiors" className="hover:text-orange-600">Rental Furnishing</a></li>
               <li><a href="#modular-kitchen" className="hover:text-orange-600">Modular Kitchen</a></li>
