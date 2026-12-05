@@ -1,16 +1,23 @@
-import { Facebook, Instagram, Twitter } from 'lucide-react';
+import { Facebook, Instagram, Linkedin, Twitter } from 'lucide-react';
 import { SOCIAL_LINK_ITEMS } from '@/lib/social';
+import { SITE_SOCIAL_LINKS } from '@/lib/site/social-links';
 
 const ICONS = {
   instagram: Instagram,
   facebook: Facebook,
   twitter: Twitter,
+  linkedin: Linkedin,
 };
+
+const LINKS = [
+  ...SITE_SOCIAL_LINKS,
+  ...SOCIAL_LINK_ITEMS.filter((item) => item.id === 'twitter'),
+];
 
 export default function SocialLinks({ className = '' }) {
   return (
     <div className={`flex items-center gap-3 ${className}`} aria-label="Social media links">
-      {SOCIAL_LINK_ITEMS.map((item) => {
+      {LINKS.map((item) => {
         if (!item.href) return null;
         const Icon = ICONS[item.id];
         return (
