@@ -3,9 +3,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
-import Link from 'next/link';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { KITCHEN_ALT, KITCHEN_GALLERY, KITCHEN_TEASER } from '@/lib/interiors/kitchen-gallery';
+import { KITCHEN_ALT, KITCHEN_GALLERY } from '@/lib/interiors/kitchen-gallery';
 
 function useKitchenLightbox() {
   const [active, setActive] = useState(null);
@@ -77,36 +76,6 @@ function useKitchenLightbox() {
   }, [open, close]);
 
   return { active, openAt, step, close, closeRef, dialogRef };
-}
-
-export function KitchenTeaser() {
-  return (
-    <div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {KITCHEN_TEASER.map((photo) => (
-          <Link
-            key={photo.src}
-            href="/interiors"
-            className="relative block aspect-[4/3] overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-amber-100"
-          >
-            <Image
-              src={photo.src}
-              alt={photo.alt}
-              fill
-              sizes="(min-width: 768px) 22vw, 45vw"
-              className="object-cover"
-            />
-          </Link>
-        ))}
-      </div>
-      <p className="mt-4 text-center text-sm text-slate-600">
-        Modular kitchens from completed CraftSquare projects.{' '}
-        <Link href="/interiors" className="font-black text-slate-950 hover:text-orange-700">
-          View full home interiors
-        </Link>
-      </p>
-    </div>
-  );
 }
 
 export default function KitchenGallery() {

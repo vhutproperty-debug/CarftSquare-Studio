@@ -236,7 +236,7 @@ export default function InteriorsPageClient() {
               Share a few details and we will get back to you. Prefer to talk now? WhatsApp or call {INTERIORS_CONTACT_NAME} on {INTERIORS_PHONE_DISPLAY}.
             </p>
           </div>
-          <LeadForm source="interiors" showEstimate={false} locationPlaceholder="e.g. Goregaon, Malad, Borivali" />
+          <LeadForm source="interiors" />
         </div>
       </section>
 

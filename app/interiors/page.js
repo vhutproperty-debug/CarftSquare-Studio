@@ -12,8 +12,6 @@ import {
   KITCHEN_OG_IMAGE,
 } from '@/lib/interiors/kitchen-gallery';
 
-const hero = KITCHEN_GALLERY[0];
-
 export const metadata = buildMetadata({
   seo: {
     metaTitle: INTERIORS_TITLE,
@@ -28,9 +26,6 @@ export const metadata = buildMetadata({
       'CraftSquare interiors',
     ],
     ogImage: KITCHEN_OG_IMAGE,
-    ogImageWidth: hero.width,
-    ogImageHeight: hero.height,
-    ogImageAlt: hero.alt,
   },
   path: INTERIORS_PATH,
   fallbackTitle: INTERIORS_TITLE,

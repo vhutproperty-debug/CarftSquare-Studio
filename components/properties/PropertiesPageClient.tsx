@@ -55,7 +55,7 @@ function SiteNav() {
           <BrandLogo variant="nav" className="" />
         </Link>
         <div className="hidden items-center gap-5 text-sm font-semibold text-slate-300 md:flex">
-          <Link href="/interiors" className="transition-colors hover:text-white">Interiors</Link>
+          <Link href="/" className="transition-colors hover:text-white">Interiors</Link>
           <Link href="/properties" className="text-white">Properties</Link>
           <Link href="/about" className="transition-colors hover:text-white">About</Link>
           <a href="#enquire" className="transition-colors hover:text-white">Enquire</a>
@@ -108,11 +108,6 @@ export default function PropertiesPageClient() {
                   <Icon className="h-6 w-6 text-orange-600" />
                   <h3 className="mt-4 text-lg font-black text-slate-950">{title}</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">{text}</p>
-                  {title === 'Home interiors' ? (
-                    <Link href="/interiors" className="mt-4 inline-block text-sm font-bold text-orange-600 hover:text-orange-700">
-                      See modular kitchens
-                    </Link>
-                  ) : null}
                 </div>
               ))}
             </div>

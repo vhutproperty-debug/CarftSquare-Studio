@@ -35,7 +35,6 @@ import { Badge } from '@/components/ui/badge';
 import { BRAND, whatsappUrl } from '@/lib/brand';
 import LeadForm, { Field } from '@/components/LeadForm';
 import SectionHeader from '@/components/SectionHeader';
-import { KitchenTeaser } from '@/components/interiors/KitchenGallery';
 import Navbar from '@/components/Navbar';
 import Hero from '@/components/Hero';
 import Services from '@/components/Services';
@@ -161,10 +160,6 @@ function ModularKitchen() {
           title="Dream kitchens designed for Mumbai homes"
           text="From compact L-shaped kitchens to luxurious island designs — custom modular kitchens built with premium materials and precision engineering."
         />
-
-        <div className="mb-14">
-          <KitchenTeaser />
-        </div>
 
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {modularKitchens.map((kitchen) => {

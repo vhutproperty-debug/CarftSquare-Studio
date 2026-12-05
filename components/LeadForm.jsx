@@ -51,13 +51,7 @@ export function SelectField({ value, onChange, children }) {
   );
 }
 
-export default function LeadForm({
-  compact = false,
-  onLeadCreated,
-  source,
-  showEstimate = true,
-  locationPlaceholder = 'e.g. Bandra, Powai, Andheri',
-}) {
+export default function LeadForm({ compact = false, onLeadCreated, source }) {
   const formSource = source || (compact ? 'sticky_popup' : 'homepage');
   const [form, setForm] = useState(defaultLead);
   const [estimate, setEstimate] = useState(null);
@@ -92,7 +86,7 @@ export default function LeadForm({
     setLoading(true);
     setMessage('');
     try {
-      const currentEstimate = showEstimate ? (estimate || await calculate()) : null;
+      const currentEstimate = estimate || await calculate();
       const response = await fetch('/api/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -120,7 +114,7 @@ export default function LeadForm({
         },
       );
       setForm((current) => ({ ...defaultLead, phone: current.phone }));
-      if (showEstimate) setEstimate(data.lead?.estimate || currentEstimate);
+      setEstimate(data.lead?.estimate || currentEstimate);
       onLeadCreated?.(data.lead);
     } catch (error) {
       setMessage(error.message);
@@ -141,7 +135,7 @@ export default function LeadForm({
         </div>
       </CardHeader>
       <CardContent className="p-5">
-        <form onSubmit={submitLead} className="grid gap-4" data-form-source={formSource}>
+        <form onSubmit={submitLead} className="grid gap-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Field label="Name">
               <Input value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="Your name" required />
@@ -151,7 +145,7 @@ export default function LeadForm({
             </Field>
           </div>
           <Field label="Area / Society">
-            <Input value={form.location} onChange={(event) => update('location', event.target.value)} placeholder={locationPlaceholder} />
+            <Input value={form.location} onChange={(event) => update('location', event.target.value)} placeholder="e.g. Bandra, Powai, Andheri" />
           </Field>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Field label="Service">
@@ -216,16 +210,14 @@ export default function LeadForm({
             </div>
           )}
           <div className="flex flex-col gap-3 sm:flex-row">
-            {showEstimate && (
-              <Button type="button" variant="outline" onClick={calculate} disabled={loading} className="border-orange-200 font-bold text-orange-700 hover:bg-orange-50">
-                Calculate Cost
-              </Button>
-            )}
+            <Button type="button" variant="outline" onClick={calculate} disabled={loading} className="border-orange-200 font-bold text-orange-700 hover:bg-orange-50">
+              Calculate Cost
+            </Button>
             <Button type="submit" disabled={loading} className="flex-1 bg-orange-600 font-black text-white hover:bg-orange-700">
               {loading ? 'Working...' : 'Get Free Quote'} <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           </div>
-          {showEstimate && estimate && (
+          {estimate && (
             <div className="rounded-2xl border border-orange-100 bg-orange-50 p-4">
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-orange-700">Instant estimate</p>
               <p className="mt-1 text-3xl font-black text-slate-950">{estimate.formattedRange}</p>
