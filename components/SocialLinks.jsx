@@ -1,25 +1,22 @@
-import { Facebook, Instagram, Linkedin, Twitter } from 'lucide-react';
-import { SOCIAL_LINK_ITEMS } from '@/lib/social';
-import { SITE_SOCIAL_LINKS } from '@/lib/site/social-links';
+import { Facebook, Instagram, Linkedin, Youtube } from 'lucide-react';
+import { GOOGLE_BUSINESS_URL, SITE_SOCIAL_LINKS } from '@/lib/site/social-links';
 
 const ICONS = {
-  instagram: Instagram,
   facebook: Facebook,
-  twitter: Twitter,
+  instagram: Instagram,
   linkedin: Linkedin,
+  youtube: Youtube,
 };
 
-const LINKS = [
-  ...SITE_SOCIAL_LINKS,
-  ...SOCIAL_LINK_ITEMS.filter((item) => item.id === 'twitter'),
-];
+const iconClass = 'inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-400 transition-colors hover:text-orange-600 sm:h-10 sm:w-10';
 
 export default function SocialLinks({ className = '' }) {
   return (
     <div className={`flex items-center gap-3 ${className}`} aria-label="Social media links">
-      {LINKS.map((item) => {
+      {SITE_SOCIAL_LINKS.map((item) => {
         if (!item.href) return null;
         const Icon = ICONS[item.id];
+        if (!Icon) return null;
         return (
           <a
             key={item.id}
@@ -27,12 +24,23 @@ export default function SocialLinks({ className = '' }) {
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`Follow CraftSquare Studio on ${item.label}`}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-400 transition-colors hover:text-orange-600 sm:h-10 sm:w-10"
+            className={iconClass}
           >
             <Icon className="h-5 w-5" aria-hidden="true" />
           </a>
         );
       })}
+      {GOOGLE_BUSINESS_URL ? (
+        <a
+          href={GOOGLE_BUSINESS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="CraftSquare Properties on Google"
+          className={iconClass}
+        >
+          <span className="text-sm font-semibold leading-none" aria-hidden="true">G</span>
+        </a>
+      ) : null}
     </div>
   );
 }
