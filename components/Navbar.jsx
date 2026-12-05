@@ -22,7 +22,7 @@ export default function Navbar({ onQuote }) {
     { label: 'AI Estimate', href: '/estimate', mobileOnly: true },
     { label: 'Services', href: '#services' },
     { label: 'About', href: '#about' },
-    { label: 'Interiors', href: '#interiors' },
+    { label: 'Interiors', href: '/interiors' },
     { label: 'Modular Kitchen', href: '#modular-kitchen' },
     { label: 'Wardrobes', href: '#wardrobes' },
     { label: 'Projects', href: '#projects' },
