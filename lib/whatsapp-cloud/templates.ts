@@ -10,6 +10,7 @@ export const TEMPLATE_NAMES = {
   leadFollowupDay3: 'lead_followup_day3',
   siteVisitReminder: 'site_visit_reminder',
   ownerNewLeadAlert: 'owner_new_lead_alert',
+  ctwaLeadAlert: 'cs_meta_lead_alert_v1',
   callbackMissed: 'callback_missed',
 } as const;
 
@@ -55,6 +56,13 @@ const DEFAULT_CATALOG: WaTemplateDefinition[] = [
     label: 'Owner new lead alert',
     languageCode: 'en',
     bodyVariableCount: 4,
+    purpose: 'owner_alert',
+  },
+  {
+    name: TEMPLATE_NAMES.ctwaLeadAlert,
+    label: 'Click-to-WhatsApp lead alert',
+    languageCode: 'en',
+    bodyVariableCount: 5,
     purpose: 'owner_alert',
   },
   {
