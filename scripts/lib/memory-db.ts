@@ -132,6 +132,11 @@ class Collection {
     });
   }
 
+  async dropIndex(name: string) {
+    const keys = String(name || '').replace(/_1$/g, '').split('_').filter(Boolean);
+    this.indexes = this.indexes.filter((index) => index.keys.join('_') !== keys.join('_') && index.keys.join('_') !== name);
+  }
+
   private assertUnique(doc: Doc, ignore?: Doc) {
     const duplicate = () => {
       const error = new Error('E11000 duplicate key') as Error & { code?: number };

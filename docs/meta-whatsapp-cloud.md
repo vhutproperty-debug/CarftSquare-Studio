@@ -66,7 +66,7 @@ Suggested `lead_welcome` body: `Hi {{1}}, thanks for your enquiry about {{2}} wi
 3. `onNewLead` assigns a round-robin owner from `LEAD_ASSIGNEES`, sends `lead_welcome`, emails and WhatsApps `OWNER_ALERT_*`, and schedules day-1 and day-3 follow-ups.
 4. An inbound reply or a demand status of Contacted or Lost cancels queued follow-ups.
 5. `STOP` or `UNSUBSCRIBE` opts the contact out.
-6. An inbound message with a Meta Click-to-WhatsApp `referral` keeps that ad metadata on the saved `wa_messages` row, DMs Ayush on Slack (`SLACK_BOT_TOKEN`, `SLACK_AYUSH_CHANNEL_ID`), and sends Arun a WhatsApp Utility template (`cs_meta_lead_alert_v1`) through the existing Cloud API credentials (`WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`). Slack and WhatsApp alerts dedupe independently by WhatsApp message id. Either channel can fail without skipping the other, and both failures are logged without changing the webhook 200.
+6. An inbound message with a Meta Click-to-WhatsApp `referral` keeps that ad metadata on the saved `wa_messages` row, DMs Ayush on Slack (`SLACK_BOT_TOKEN`, `SLACK_AYUSH_CHANNEL_ID`), and sends the WhatsApp Utility template (`cs_meta_lead_alert_v1`) to every number in `ARUN_ALERT_WHATSAPP_NUMBER` (defaults to Arun `919022404260` and Ayush `919820976076`) through the existing Cloud API credentials (`WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`). Slack and WhatsApp alerts dedupe independently; WhatsApp dedupes per `wamid` and recipient. Either channel or recipient can fail without skipping the others, and failures are logged without changing the webhook 200.
 
 ## Collections
 
@@ -104,6 +104,6 @@ The workflow POSTs that bearer token to `/api/ops/followups/tick` every 10 minut
 
 See `.env.example`. Required on Vercel before the live flow works:
 
-`META_APP_SECRET`, `META_LEAD_ADS_VERIFY_TOKEN`, `META_PAGE_ACCESS_TOKEN` or `META_SYSTEM_USER_TOKEN`, `META_BUSINESS_ID`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN` (or the system user token), `OWNER_ALERT_WHATSAPP`, `OWNER_ALERT_EMAIL`, `LEAD_ASSIGNEES`, `RESEND_API_KEY`, `EMAIL_FROM`, `CRON_SECRET`, `NEXT_PUBLIC_SITE_URL`. Click-to-WhatsApp Slack DMs also need `SLACK_BOT_TOKEN` (`SLACK_AYUSH_CHANNEL_ID` defaults to `D0CS7CH77BN`). Arun's Click-to-WhatsApp WhatsApp alert uses the same Cloud API credentials and the approved `cs_meta_lead_alert_v1` template (`ARUN_ALERT_WHATSAPP_NUMBER` defaults to `919022404260`).
+`META_APP_SECRET`, `META_LEAD_ADS_VERIFY_TOKEN`, `META_PAGE_ACCESS_TOKEN` or `META_SYSTEM_USER_TOKEN`, `META_BUSINESS_ID`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN` (or the system user token), `OWNER_ALERT_WHATSAPP`, `OWNER_ALERT_EMAIL`, `LEAD_ASSIGNEES`, `RESEND_API_KEY`, `EMAIL_FROM`, `CRON_SECRET`, `NEXT_PUBLIC_SITE_URL`. Click-to-WhatsApp Slack DMs also need `SLACK_BOT_TOKEN` (`SLACK_AYUSH_CHANNEL_ID` defaults to `D0CS7CH77BN`). Click-to-WhatsApp WhatsApp alerts use the same Cloud API credentials and the approved `cs_meta_lead_alert_v1` template (`ARUN_ALERT_WHATSAPP_NUMBER` defaults to `919022404260,919820976076`).
 
 Keep `META_ADS_ENABLED` unset or `false` until ads permissions are approved. `META_ADS_ALLOW_ACTIVE` stays `false`. Published ads are PAUSED.

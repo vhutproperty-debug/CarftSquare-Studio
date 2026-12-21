@@ -7,11 +7,14 @@ import { acceptCloudWebhook, processCloudWebhookEvent } from '../lib/whatsapp-cl
 import { notifyAyushOfCtwaLead } from '../lib/whatsapp-cloud/ctwa-slack';
 import {
   DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+  DEFAULT_ARUN_ALERT_WHATSAPP_NUMBERS,
   DEFAULT_ARUN_ALERT_WHATSAPP_TEMPLATE,
+  DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER,
   buildCtwaWhatsAppTemplateParams,
   buildCtwaWhatsAppTemplatePayload,
   formatCtwaAlertIstTimestamp,
   formatLeadPhoneForAlert,
+  getArunAlertWhatsAppNumbers,
   notifyArunOfCtwaLead,
   sanitizeTemplateParam,
 } from '../lib/whatsapp-cloud/ctwa-whatsapp';
@@ -158,6 +161,18 @@ async function main() {
   assert.equal(truncated[3], 'A'.repeat(300));
 
   enableWhatsAppSendEnv();
+  assert.equal(DEFAULT_ARUN_ALERT_WHATSAPP_NUMBERS, '919022404260,919820976076');
+  assert.deepEqual(getArunAlertWhatsAppNumbers(), [
+    DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+    DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER,
+  ]);
+  process.env.ARUN_ALERT_WHATSAPP_NUMBER = ' 919022404260, +91 98209 76076, 919022404260, , ';
+  assert.deepEqual(getArunAlertWhatsAppNumbers(), [
+    DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+    DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER,
+  ]);
+  delete process.env.ARUN_ALERT_WHATSAPP_NUMBER;
+
   const payload = buildCtwaWhatsAppTemplatePayload(leadNotice('wamid.CTWA.PAYLOAD'));
   assert.equal(payload.to, DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER);
   assert.equal(payload.name, DEFAULT_ARUN_ALERT_WHATSAPP_TEMPLATE);
@@ -168,7 +183,7 @@ async function main() {
 
   process.env.ARUN_ALERT_WHATSAPP_NUMBER = '919800011122';
   process.env.ARUN_ALERT_WHATSAPP_TEMPLATE = 'cs_meta_lead_alert_custom';
-  const customPayload = buildCtwaWhatsAppTemplatePayload(leadNotice('wamid.CTWA.CUSTOM'));
+  const customPayload = buildCtwaWhatsAppTemplatePayload(leadNotice('wamid.CTWA.CUSTOM'), '919800011122');
   assert.equal(customPayload.to, '919800011122');
   assert.equal(customPayload.name, 'cs_meta_lead_alert_custom');
   delete process.env.ARUN_ALERT_WHATSAPP_NUMBER;
@@ -183,15 +198,19 @@ async function main() {
 
   const first = await notifyArunOfCtwaLead(db as never, leadNotice('wamid.CTWA.WA.1'), sender);
   assert.equal(first.sent, true);
-  assert.equal(sends.length, 1);
-  assert.equal(sends[0].to, DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER);
+  assert.equal(sends.length, 2);
+  assert.deepEqual(sends.map((row) => row.to).sort(), [
+    DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+    DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER,
+  ].sort());
   assert.equal(sends[0].name, DEFAULT_ARUN_ALERT_WHATSAPP_TEMPLATE);
   assert.equal(sends[0].languageCode, 'en');
   assert.equal(sends[0].components[0].parameters[0].text, 'Priya Shah');
+  assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({ wamid: 'wamid.CTWA.WA.1', status: 'sent' }), 2);
   const second = await notifyArunOfCtwaLead(db as never, leadNotice('wamid.CTWA.WA.1'), sender);
   assert.equal(second.sent, false);
   assert.equal(second.skipped, 'duplicate');
-  assert.equal(sends.length, 1);
+  assert.equal(sends.length, 2);
 
   const failing = await notifyArunOfCtwaLead(
     db as never,
@@ -201,11 +220,48 @@ async function main() {
   assert.equal(failing.sent, false);
   assert.equal(await db.collection('wa_ctwa_arun_alerts').findOne({ wamid: 'wamid.CTWA.WA.FAIL' }), null);
 
+  const partialSends: string[] = [];
+  const partial = await notifyArunOfCtwaLead(
+    db as never,
+    leadNotice('wamid.CTWA.WA.PARTIAL'),
+    async (input) => {
+      partialSends.push(input.to);
+      if (input.to === DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER) return { ok: false, error: 'arun_failed' };
+      return { ok: true, messageId: 'wamid.ALERT.AYUSH' };
+    },
+  );
+  assert.equal(partial.sent, true);
+  assert.equal(partialSends.length, 2);
+  assert.equal(await db.collection('wa_ctwa_arun_alerts').findOne({
+    wamid: 'wamid.CTWA.WA.PARTIAL',
+    recipient: DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+  }), null);
+  assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
+    wamid: 'wamid.CTWA.WA.PARTIAL',
+    recipient: DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER,
+  }))?.status, 'sent');
+
+  const retryPartial: string[] = [];
+  const retried = await notifyArunOfCtwaLead(
+    db as never,
+    leadNotice('wamid.CTWA.WA.PARTIAL'),
+    async (input) => {
+      retryPartial.push(input.to);
+      return { ok: true, messageId: 'wamid.ALERT.ARUN' };
+    },
+  );
+  assert.equal(retried.sent, true);
+  assert.deepEqual(retryPartial, [DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER]);
+  assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
+    wamid: 'wamid.CTWA.WA.PARTIAL',
+    recipient: DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+  }))?.status, 'sent');
+
   delete process.env.WHATSAPP_PHONE_NUMBER_ID;
   const missingPhoneId = await notifyArunOfCtwaLead(db as never, leadNotice('wamid.CTWA.WA.NOPHONE'), sender);
   assert.equal(missingPhoneId.sent, false);
   assert.equal(missingPhoneId.skipped, 'missing_WHATSAPP_PHONE_NUMBER_ID');
-  assert.equal(sends.length, 1);
+  assert.equal(sends.length, 2);
 
   enableWhatsAppSendEnv();
   delete process.env.WHATSAPP_ACCESS_TOKEN;
@@ -213,14 +269,14 @@ async function main() {
   const missingToken = await notifyArunOfCtwaLead(db as never, leadNotice('wamid.CTWA.WA.NOTOKEN'), sender);
   assert.equal(missingToken.sent, false);
   assert.equal(missingToken.skipped, 'missing_WHATSAPP_ACCESS_TOKEN');
-  assert.equal(sends.length, 1);
+  assert.equal(sends.length, 2);
 
   enableWhatsAppSendEnv();
   process.env.WHATSAPP_ENABLED = 'false';
   const disabled = await notifyArunOfCtwaLead(db as never, leadNotice('wamid.CTWA.WA.DISABLED'), sender);
   assert.equal(disabled.sent, false);
   assert.equal(disabled.skipped, 'whatsapp_disabled');
-  assert.equal(sends.length, 1);
+  assert.equal(sends.length, 2);
 
   enableWhatsAppSendEnv();
   process.env.ARUN_ALERT_WHATSAPP_NUMBER = 'not-a-number';
@@ -242,7 +298,7 @@ async function main() {
   const waAfterSlackFail = await notifyArunOfCtwaLead(db as never, isolatedLead, sender);
   assert.equal(slackFailed.sent, false);
   assert.equal(waAfterSlackFail.sent, true);
-  assert.equal(sends.length, 2);
+  assert.equal(sends.length, 4);
 
   const waFailLead = leadNotice('wamid.CTWA.ISO.WAFAIL');
   const waFailed = await notifyArunOfCtwaLead(
@@ -254,6 +310,22 @@ async function main() {
   assert.equal(waFailed.sent, false);
   assert.equal(slackAfterWaFail.sent, true);
   assert.equal(slackPosts.length, 1);
+
+  const mixedLead = leadNotice('wamid.CTWA.ISO.MIXED');
+  const mixedWhatsApp = await notifyArunOfCtwaLead(
+    db as never,
+    mixedLead,
+    async (input) => {
+      if (input.to === DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER) return { ok: false, error: 'ayush_failed' };
+      return { ok: true, messageId: 'wamid.ALERT.ARUN.MIXED' };
+    },
+  );
+  const slackAfterMixed = await notifyAyushOfCtwaLead(db as never, mixedLead, slackOk);
+  assert.equal(mixedWhatsApp.sent, true);
+  assert.equal(mixedWhatsApp.results.find((row) => row.recipient === DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER)?.sent, true);
+  assert.equal(mixedWhatsApp.results.find((row) => row.recipient === DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER)?.sent, false);
+  assert.equal(slackAfterMixed.sent, true);
+  assert.equal(slackPosts.length, 2);
 
   enableWhatsAppSendEnv();
   process.env.SLACK_BOT_TOKEN = 'xoxb-test-token';
@@ -285,20 +357,28 @@ async function main() {
     const slackFailEvent = await db.collection('wa_webhook_events').findOne({ id: slackFailAccepted.eventIds[0] });
     assert.equal(slackFailEvent?.processingStatus, 'processed');
     assert.equal(slackCalls, 1);
-    assert.equal(graphSends.length, 1);
-    const sentBody = graphSends[0] as {
+    assert.equal(graphSends.length, 2);
+    const sentBodies = graphSends as Array<{
       type?: string;
       to?: string;
       template?: { name?: string; language?: { code?: string }; components?: Array<{ type?: string; parameters?: Array<{ type?: string; text?: string }> }> };
-    };
-    assert.equal(sentBody.type, 'template');
-    assert.equal(sentBody.to, DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER);
-    assert.equal(sentBody.template?.name, DEFAULT_ARUN_ALERT_WHATSAPP_TEMPLATE);
-    assert.equal(sentBody.template?.language?.code, 'en');
-    assert.equal(sentBody.template?.components?.[0]?.type, 'body');
-    assert.equal(sentBody.template?.components?.[0]?.parameters?.length, 5);
+    }>;
+    assert.deepEqual(sentBodies.map((row) => row.to).sort(), [
+      DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+      DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER,
+    ].sort());
+    for (const sentBody of sentBodies) {
+      assert.equal(sentBody.type, 'template');
+      assert.equal(sentBody.template?.name, DEFAULT_ARUN_ALERT_WHATSAPP_TEMPLATE);
+      assert.equal(sentBody.template?.language?.code, 'en');
+      assert.equal(sentBody.template?.components?.[0]?.type, 'body');
+      assert.equal(sentBody.template?.components?.[0]?.parameters?.length, 5);
+    }
     assert.equal(await db.collection('wa_ctwa_slack_dms').findOne({ wamid: 'wamid.CTWA.PROCESS.SLACKFAIL' }), null);
-    assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({ wamid: 'wamid.CTWA.PROCESS.SLACKFAIL' }))?.status, 'sent');
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.SLACKFAIL',
+      status: 'sent',
+    }), 2);
 
     slackCalls = 0;
     graphSends.length = 0;
@@ -360,10 +440,13 @@ async function main() {
     );
     await processCloudWebhookEvent(db as never, retryAccepted.eventIds[0]);
     assert.equal(slackCalls, 1);
-    assert.equal(graphMessageCalls, 1);
+    assert.equal(graphMessageCalls, 2);
     const retryBody = graphSends[0] as { template?: { components?: Array<{ parameters?: Array<{ text?: string }> }> } };
     assert.equal(retryBody.template?.components?.[0]?.parameters?.[3]?.text, 'Hi, please share the brochure.');
-    assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({ wamid: 'wamid.CTWA.PROCESS.RETRY' }))?.status, 'sent');
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.RETRY',
+      status: 'sent',
+    }), 2);
 
     clearAlertEnv();
     const missingPayload = ctwaPayload('wamid.CTWA.PROCESS.NOCONFIG');
