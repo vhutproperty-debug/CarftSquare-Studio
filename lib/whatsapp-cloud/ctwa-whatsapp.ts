@@ -10,6 +10,8 @@ import type { WaCtwaReferral } from '@/lib/whatsapp-cloud/referral';
 
 export const WA_CTWA_ARUN_COLLECTION = 'wa_ctwa_arun_alerts';
 export const DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER = '919022404260';
+export const DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER = '919820976076';
+export const DEFAULT_ARUN_ALERT_WHATSAPP_NUMBERS = `${DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER},${DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER}`;
 export const DEFAULT_ARUN_ALERT_WHATSAPP_TEMPLATE = 'cs_meta_lead_alert_v1';
 export const ARUN_ALERT_TEMPLATE_LANG = 'en';
 const MESSAGE_PARAM_MAX = 300;
@@ -35,10 +37,25 @@ export type WhatsAppTemplateSender = (
   payload: CtwaWhatsAppTemplatePayload,
 ) => Promise<{ ok: boolean; error?: string; messageId?: string }>;
 
+export type CtwaWhatsAppRecipientResult = {
+  recipient: string;
+  sent: boolean;
+  skipped?: string;
+};
+
 let indexesEnsured = false;
 
-export function getArunAlertWhatsAppNumber(): string {
-  return String(process.env.ARUN_ALERT_WHATSAPP_NUMBER || '').trim() || DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER;
+export function getArunAlertWhatsAppNumbers(): string[] {
+  const raw = String(process.env.ARUN_ALERT_WHATSAPP_NUMBER || '').trim() || DEFAULT_ARUN_ALERT_WHATSAPP_NUMBERS;
+  const seen = new Set<string>();
+  const numbers: string[] = [];
+  for (const part of raw.split(',')) {
+    const normalized = toWhatsAppRecipient(part.trim());
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    numbers.push(normalized);
+  }
+  return numbers;
 }
 
 export function getArunAlertWhatsAppTemplate(): string {
@@ -100,10 +117,13 @@ export function buildCtwaWhatsAppTemplateParams(lead: CtwaWhatsAppLead): [string
   ];
 }
 
-export function buildCtwaWhatsAppTemplatePayload(lead: CtwaWhatsAppLead): CtwaWhatsAppTemplatePayload {
+export function buildCtwaWhatsAppTemplatePayload(
+  lead: CtwaWhatsAppLead,
+  recipient = getArunAlertWhatsAppNumbers()[0] || DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+): CtwaWhatsAppTemplatePayload {
   const params = buildCtwaWhatsAppTemplateParams(lead);
   return {
-    to: getArunAlertWhatsAppNumber(),
+    to: recipient,
     name: getArunAlertWhatsAppTemplate(),
     languageCode: ARUN_ALERT_TEMPLATE_LANG,
     components: [{
@@ -130,21 +150,38 @@ function missingWhatsAppConfigReason(): string | null {
   if (!getWhatsAppPhoneNumberId()) return 'missing_WHATSAPP_PHONE_NUMBER_ID';
   if (!getWhatsAppAccessToken()) return 'missing_WHATSAPP_ACCESS_TOKEN';
   if (!isWhatsAppEnabled()) return 'whatsapp_disabled';
-  if (!toWhatsAppRecipient(getArunAlertWhatsAppNumber())) return 'missing_ARUN_ALERT_WHATSAPP_NUMBER';
+  if (!getArunAlertWhatsAppNumbers().length) return 'missing_ARUN_ALERT_WHATSAPP_NUMBER';
   return null;
 }
 
 async function ensureIndexes(db: Db): Promise<void> {
   if (indexesEnsured) return;
-  await db.collection(WA_CTWA_ARUN_COLLECTION).createIndex({ wamid: 1 }, { unique: true });
+  const collection = db.collection(WA_CTWA_ARUN_COLLECTION);
+  await collection.createIndex({ wamid: 1, recipient: 1 }, { unique: true });
+  try {
+    await collection.dropIndex('wamid_1');
+  } catch {
+    // Older deploys uniquely indexed wamid alone; ignore if that index is already gone.
+  }
   indexesEnsured = true;
 }
 
-async function claimWamid(db: Db, wamid: string): Promise<boolean> {
+async function hasLegacySentAlert(db: Db, wamid: string): Promise<boolean> {
+  const legacy = await db.collection(WA_CTWA_ARUN_COLLECTION).findOne({
+    wamid,
+    recipient: { $exists: false },
+    status: 'sent',
+  });
+  return Boolean(legacy);
+}
+
+async function claimRecipient(db: Db, wamid: string, recipient: string): Promise<boolean> {
   await ensureIndexes(db);
+  if (await hasLegacySentAlert(db, wamid)) return false;
   try {
     await db.collection(WA_CTWA_ARUN_COLLECTION).insertOne({
       wamid,
+      recipient,
       status: 'pending',
       createdAt: new Date().toISOString(),
     });
@@ -156,30 +193,86 @@ async function claimWamid(db: Db, wamid: string): Promise<boolean> {
   }
 }
 
-async function releaseWamid(db: Db, wamid: string): Promise<void> {
-  await db.collection(WA_CTWA_ARUN_COLLECTION).deleteOne({ wamid, status: 'pending' });
+async function releaseRecipient(db: Db, wamid: string, recipient: string): Promise<void> {
+  await db.collection(WA_CTWA_ARUN_COLLECTION).deleteOne({ wamid, recipient, status: 'pending' });
 }
 
-async function markSent(db: Db, wamid: string, messageId?: string): Promise<void> {
+async function markRecipientSent(db: Db, wamid: string, recipient: string, messageId?: string): Promise<void> {
   await db.collection(WA_CTWA_ARUN_COLLECTION).updateOne(
-    { wamid },
+    { wamid, recipient },
     { $set: { status: 'sent', sentAt: new Date().toISOString(), ...(messageId ? { messageId } : {}) } },
   );
 }
 
+async function notifyRecipient(
+  db: Db,
+  lead: CtwaWhatsAppLead,
+  wamid: string,
+  recipient: string,
+  sender: WhatsAppTemplateSender,
+): Promise<CtwaWhatsAppRecipientResult> {
+  let claimed = false;
+  try {
+    claimed = await claimRecipient(db, wamid, recipient);
+    if (!claimed) {
+      console.info('[whatsapp] ctwa_arun_alert_duplicate', JSON.stringify({
+        wamid,
+        recipient: maskPhoneForLog(recipient),
+      }));
+      return { recipient, sent: false, skipped: 'duplicate' };
+    }
+
+    const payload = buildCtwaWhatsAppTemplatePayload(lead, recipient);
+    const result = await sender(payload);
+    if (!result.ok) {
+      await releaseRecipient(db, wamid, recipient);
+      console.error('[whatsapp] ctwa_arun_alert_failed', JSON.stringify({
+        wamid,
+        recipient: maskPhoneForLog(recipient),
+        phone: maskPhoneForLog(lead.phone),
+        error: result.error || 'unknown',
+      }));
+      return { recipient, sent: false, skipped: result.error || 'whatsapp_failed' };
+    }
+
+    await markRecipientSent(db, wamid, recipient, result.messageId);
+    console.info('[whatsapp] ctwa_arun_alert_sent', JSON.stringify({
+      wamid,
+      recipient: maskPhoneForLog(recipient),
+      phone: maskPhoneForLog(lead.phone),
+    }));
+    return { recipient, sent: true };
+  } catch (error) {
+    if (claimed) {
+      try {
+        await releaseRecipient(db, wamid, recipient);
+      } catch (releaseError) {
+        console.error('[whatsapp] ctwa_arun_alert_release_failed', releaseError instanceof Error ? releaseError.message : releaseError);
+      }
+    }
+    console.error('[whatsapp] ctwa_arun_alert_failed', JSON.stringify({
+      wamid,
+      recipient: maskPhoneForLog(recipient),
+      phone: maskPhoneForLog(lead.phone),
+      error: error instanceof Error ? error.message : 'notify_failed',
+    }));
+    return { recipient, sent: false, skipped: 'notify_failed' };
+  }
+}
+
 /**
- * WhatsApp Utility template alert to Arun for a Click-to-WhatsApp lead. Never throws.
- * Dedupes by WhatsApp message id independently of the Slack DM collection.
+ * WhatsApp Utility template alert for a Click-to-WhatsApp lead. Never throws.
+ * Sends to every configured recipient in parallel and dedupes by wamid + recipient.
  */
 export async function notifyArunOfCtwaLead(
   db: Db,
   lead: CtwaWhatsAppLead,
   sender: WhatsAppTemplateSender = sendCtwaWhatsAppTemplate,
-): Promise<{ sent: boolean; skipped?: string }> {
+): Promise<{ sent: boolean; skipped?: string; results: CtwaWhatsAppRecipientResult[] }> {
   const wamid = String(lead.wamid || '').trim();
   if (!wamid) {
     console.error('[whatsapp] ctwa_arun_alert_skipped', JSON.stringify({ reason: 'missing_wamid' }));
-    return { sent: false, skipped: 'missing_wamid' };
+    return { sent: false, skipped: 'missing_wamid', results: [] };
   }
 
   const missing = missingWhatsAppConfigReason();
@@ -189,48 +282,26 @@ export async function notifyArunOfCtwaLead(
       wamid,
       phone: maskPhoneForLog(lead.phone),
     }));
-    return { sent: false, skipped: missing };
+    return { sent: false, skipped: missing, results: [] };
   }
 
-  let claimed = false;
-  try {
-    claimed = await claimWamid(db, wamid);
-    if (!claimed) {
-      console.info('[whatsapp] ctwa_arun_alert_duplicate', JSON.stringify({ wamid }));
-      return { sent: false, skipped: 'duplicate' };
-    }
-
-    const payload = buildCtwaWhatsAppTemplatePayload(lead);
-    const result = await sender(payload);
-    if (!result.ok) {
-      await releaseWamid(db, wamid);
-      console.error('[whatsapp] ctwa_arun_alert_failed', JSON.stringify({
-        wamid,
-        phone: maskPhoneForLog(lead.phone),
-        error: result.error || 'unknown',
-      }));
-      return { sent: false, skipped: result.error || 'whatsapp_failed' };
-    }
-
-    await markSent(db, wamid, result.messageId);
-    console.info('[whatsapp] ctwa_arun_alert_sent', JSON.stringify({
-      wamid,
-      phone: maskPhoneForLog(lead.phone),
-    }));
-    return { sent: true };
-  } catch (error) {
-    if (claimed) {
-      try {
-        await releaseWamid(db, wamid);
-      } catch (releaseError) {
-        console.error('[whatsapp] ctwa_arun_alert_release_failed', releaseError instanceof Error ? releaseError.message : releaseError);
-      }
-    }
+  const recipients = getArunAlertWhatsAppNumbers();
+  const settled = await Promise.allSettled(
+    recipients.map((recipient) => notifyRecipient(db, lead, wamid, recipient, sender)),
+  );
+  const results: CtwaWhatsAppRecipientResult[] = settled.map((row, index) => {
+    if (row.status === 'fulfilled') return row.value;
     console.error('[whatsapp] ctwa_arun_alert_failed', JSON.stringify({
       wamid,
-      phone: maskPhoneForLog(lead.phone),
-      error: error instanceof Error ? error.message : 'notify_failed',
+      recipient: maskPhoneForLog(recipients[index]),
+      error: row.reason instanceof Error ? row.reason.message : 'notify_failed',
     }));
-    return { sent: false, skipped: 'notify_failed' };
+    return { recipient: recipients[index], sent: false, skipped: 'notify_failed' };
+  });
+
+  if (results.some((row) => row.sent)) return { sent: true, results };
+  if (results.length && results.every((row) => row.skipped === 'duplicate')) {
+    return { sent: false, skipped: 'duplicate', results };
   }
+  return { sent: false, skipped: results[0]?.skipped || 'whatsapp_failed', results };
 }
