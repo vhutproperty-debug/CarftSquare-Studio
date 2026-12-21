@@ -1,4 +1,7 @@
 import type { OpsLeadSource } from '@/lib/ops/leads/types';
+import type { WaCtwaReferral } from '@/lib/whatsapp-cloud/referral';
+
+export type { WaCtwaReferral };
 
 /** Provider event type strings documented by Wa. */
 export type WaWebhookEventType =
@@ -83,6 +86,7 @@ export type WaProviderMessage = {
   mime?: string | null;
   filename?: string | null;
   message?: string | null;
+  referral?: WaCtwaReferral | null;
   meta_data?: {
     source?: string;
     source_data?: {
@@ -199,6 +203,8 @@ export type WaMessage = {
   rawMessage: WaProviderMessage;
   rawEventType: string;
   templateName?: string | null;
+  /** Meta Click-to-WhatsApp ad referral, when the inbound message included one. */
+  referral?: WaCtwaReferral | null;
   createdAt: string;
   updatedAt: string;
 };

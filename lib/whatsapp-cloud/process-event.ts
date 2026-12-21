@@ -11,6 +11,8 @@ import { noteInboundAfterTemplate } from '@/lib/whatsapp-cloud/project-tag';
 import { whatsAppProfileName } from '@/lib/whatsapp-cloud/profile-name';
 import { runInboundMessageAutomations } from '@/lib/whatsapp-cloud/automation';
 import { extractInboundMessageContent } from '@/lib/whatsapp-cloud/inbound-content';
+import { extractCtwaReferral } from '@/lib/whatsapp-cloud/referral';
+import { notifyAyushOfCtwaLead } from '@/lib/whatsapp-cloud/ctwa-slack';
 import {
   getWaBusinessWaNumber,
   maskPhoneForLog,
@@ -165,6 +167,7 @@ function cloudMessageToProvider(message: Record<string, unknown>): WaProviderMes
   const media = type === 'button' || type === 'interactive' || type === 'text'
     ? undefined
     : message[type] as { id?: string; caption?: string; mime_type?: string; filename?: string; link?: string } | undefined;
+  const referral = extractCtwaReferral(message);
   return {
     id: String(message.id || ''),
     message_content_type: type,
@@ -176,6 +179,7 @@ function cloudMessageToProvider(message: Record<string, unknown>): WaProviderMes
     received_at_utc: message.timestamp
       ? new Date(Number(message.timestamp) * 1000).toISOString()
       : new Date().toISOString(),
+    ...(referral ? { referral } : {}),
   };
 }
 
@@ -247,7 +251,24 @@ async function processInbound(db: Db, event: WaWebhookEvent) {
     businessWaNumber: businessNumber(),
     rawMessage: provider,
     rawEventType: 'messages',
+    referral: provider.referral || null,
   });
+
+  if (provider.referral) {
+    try {
+      await notifyAyushOfCtwaLead(db, {
+        wamid: providerMessageId,
+        phone: waId,
+        profileName: profileName || conversation.profileName || null,
+        messageText: provider.message,
+        messageType: provider.message_content_type,
+        referral: provider.referral,
+        timestamp: at,
+      });
+    } catch (error) {
+      console.error('[whatsapp] ctwa_slack_failed', error instanceof Error ? error.message : error);
+    }
+  }
 
   await touchConversationMessageMeta(db, conversation.id, {
     at,

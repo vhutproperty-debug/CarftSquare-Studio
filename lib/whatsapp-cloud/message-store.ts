@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Db } from 'mongodb';
 import type {
+  WaCtwaReferral,
   WaMediaRef,
   WaMessage,
   WaMessageDirection,
@@ -69,6 +70,7 @@ export async function upsertWaMessage(
     rawMessage: WaProviderMessage;
     rawEventType: string;
     templateName?: string | null;
+    referral?: WaCtwaReferral | null;
   },
 ): Promise<{ message: WaMessage; created: boolean }> {
   await ensureWaMessageIndexes(db);
@@ -102,6 +104,7 @@ export async function upsertWaMessage(
       rawMessage: input.rawMessage,
       rawEventType: input.rawEventType,
       ...(recognizedTemplate ? { templateName: recognizedTemplate } : {}),
+      ...(input.referral ? { referral: input.referral } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -141,6 +144,7 @@ async function applyStatusUpdate(
     rawMessage: WaProviderMessage;
     rawEventType: string;
     templateName?: string | null;
+    referral?: WaCtwaReferral | null;
   },
 ): Promise<{ message: WaMessage; created: boolean }> {
   const now = new Date().toISOString();
@@ -192,6 +196,9 @@ async function applyStatusUpdate(
   });
   if (recognizedTemplate && !existing.templateName) {
     patch.templateName = recognizedTemplate;
+  }
+  if (input.referral && !existing.referral) {
+    patch.referral = input.referral;
   }
 
   await db.collection(WA_MESSAGES_COLLECTION).updateOne(

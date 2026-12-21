@@ -28,6 +28,7 @@
         "test:listing-urls": "npx tsx scripts/test-listing-url-filter.ts",
         "test:listing-urls:prod": "npx tsx scripts/smoke-listing-urls-prod.ts",
         "test:wa-cloud": "npx tsx scripts/test-wa-cloud.ts",
+        "test:ctwa-slack": "npx tsx scripts/ctwa-slack-handoff.test.ts",
         "test:wa-project-replies": "npx tsx scripts/whatsapp-project-replies.test.ts",
         "test:wa-inbox-contacts": "npx tsx scripts/whatsapp-inbox-contacts.test.ts",
         "test:owner-outreach": "npx tsx scripts/test-owner-outreach.ts",
