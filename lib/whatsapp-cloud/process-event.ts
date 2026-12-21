@@ -13,6 +13,7 @@ import { runInboundMessageAutomations } from '@/lib/whatsapp-cloud/automation';
 import { extractInboundMessageContent } from '@/lib/whatsapp-cloud/inbound-content';
 import { extractCtwaReferral } from '@/lib/whatsapp-cloud/referral';
 import { notifyAyushOfCtwaLead } from '@/lib/whatsapp-cloud/ctwa-slack';
+import { notifyArunOfCtwaLead } from '@/lib/whatsapp-cloud/ctwa-whatsapp';
 import {
   getWaBusinessWaNumber,
   maskPhoneForLog,
@@ -255,18 +256,24 @@ async function processInbound(db: Db, event: WaWebhookEvent) {
   });
 
   if (provider.referral) {
-    try {
-      await notifyAyushOfCtwaLead(db, {
-        wamid: providerMessageId,
-        phone: waId,
-        profileName: profileName || conversation.profileName || null,
-        messageText: provider.message,
-        messageType: provider.message_content_type,
-        referral: provider.referral,
-        timestamp: at,
-      });
-    } catch (error) {
-      console.error('[whatsapp] ctwa_slack_failed', error instanceof Error ? error.message : error);
+    const ctwaLead = {
+      wamid: providerMessageId,
+      phone: waId,
+      profileName: profileName || conversation.profileName || null,
+      messageText: provider.message,
+      messageType: provider.message_content_type,
+      referral: provider.referral,
+      timestamp: at,
+    };
+    const [slackResult, whatsappResult] = await Promise.allSettled([
+      notifyAyushOfCtwaLead(db, ctwaLead),
+      notifyArunOfCtwaLead(db, ctwaLead),
+    ]);
+    if (slackResult.status === 'rejected') {
+      console.error('[whatsapp] ctwa_slack_failed', slackResult.reason instanceof Error ? slackResult.reason.message : slackResult.reason);
+    }
+    if (whatsappResult.status === 'rejected') {
+      console.error('[whatsapp] ctwa_arun_alert_failed', whatsappResult.reason instanceof Error ? whatsappResult.reason.message : whatsappResult.reason);
     }
   }
 

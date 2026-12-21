@@ -81,6 +81,10 @@ async function main() {
   const db = createMemoryDb();
   delete process.env.SLACK_BOT_TOKEN;
   delete process.env.SLACK_AYUSH_CHANNEL_ID;
+  delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+  delete process.env.WHATSAPP_ACCESS_TOKEN;
+  delete process.env.WHATSAPP_ENABLED;
+  delete process.env.META_SYSTEM_USER_TOKEN;
 
   const payload = ctwaPayload('wamid.CTWA.1');
   const accepted = await acceptCloudWebhook(db as never, JSON.stringify(payload), payload);
@@ -196,6 +200,10 @@ async function main() {
     globalThis.fetch = originalFetch;
     delete process.env.SLACK_BOT_TOKEN;
     delete process.env.SLACK_AYUSH_CHANNEL_ID;
+    delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+    delete process.env.WHATSAPP_ACCESS_TOKEN;
+    delete process.env.WHATSAPP_ENABLED;
+    delete process.env.META_SYSTEM_USER_TOKEN;
   }
 
   console.log('ctwa-slack-handoff: ok');
