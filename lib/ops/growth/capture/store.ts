@@ -182,6 +182,8 @@ export async function captureWhatsAppEnquiries(db: Db, body: unknown, restricted
       name: enquiry.name,
       phone: enquiry.phone,
       message: enquiry.message,
+      adId: enquiry.adId,
+      answers: enquiry.referral || {},
       status: 'captured',
       at: enquiry.at,
     });

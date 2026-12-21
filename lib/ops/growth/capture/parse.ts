@@ -12,6 +12,8 @@ export type WhatsAppEnquiry = {
   name: string;
   message: string;
   at: string;
+  adId: string;
+  referral: Record<string, string> | null;
 };
 
 type LeadgenChange = {
@@ -45,7 +47,19 @@ type WaMessage = {
   timestamp?: string;
   type?: string;
   text?: { body?: string };
+  referral?: Record<string, unknown>;
 };
+
+function referralFields(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const fields: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'string' && typeof value !== 'number') continue;
+    const trimmed = String(value).trim();
+    if (trimmed) fields[key] = trimmed;
+  }
+  return Object.keys(fields).length ? fields : null;
+}
 
 export function extractWhatsAppEnquiries(body: unknown): WhatsAppEnquiry[] {
   const root = body as {
@@ -68,12 +82,15 @@ export function extractWhatsAppEnquiries(body: unknown): WhatsAppEnquiry[] {
         const phone = String(message.from || '');
         const contact = contacts.find((row) => row.wa_id === phone);
         const at = message.timestamp ? new Date(Number(message.timestamp) * 1000).toISOString() : '';
+        const referral = referralFields(message.referral);
         enquiries.push({
           externalId,
           phone,
           name: contact?.profile?.name || '',
           message: message.text?.body || '',
           at,
+          adId: referral?.source_id || '',
+          referral,
         });
       }
     }

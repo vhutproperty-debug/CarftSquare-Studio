@@ -65,6 +65,7 @@ Suggested `lead_welcome` body: `Hi {{1}}, thanks for your enquiry about {{2}} wi
 3. `onNewLead` assigns a round-robin owner from `LEAD_ASSIGNEES`, sends `lead_welcome`, emails and WhatsApps `OWNER_ALERT_*`, and schedules day-1 and day-3 follow-ups.
 4. An inbound reply or a demand status of Contacted or Lost cancels queued follow-ups.
 5. `STOP` or `UNSUBSCRIBE` opts the contact out.
+6. An inbound message with a Meta Click-to-WhatsApp `referral` keeps that ad metadata on the saved `wa_messages` row and DMs Ayush on Slack (`SLACK_BOT_TOKEN`, `SLACK_AYUSH_CHANNEL_ID`). Slack failures are logged and never change the webhook 200. Duplicate Meta deliveries are ignored by WhatsApp message id.
 
 ## Collections
 
@@ -102,6 +103,6 @@ The workflow POSTs that bearer token to `/api/ops/followups/tick` every 10 minut
 
 See `.env.example`. Required on Vercel before the live flow works:
 
-`META_APP_SECRET`, `META_LEAD_ADS_VERIFY_TOKEN`, `META_PAGE_ACCESS_TOKEN` or `META_SYSTEM_USER_TOKEN`, `META_BUSINESS_ID`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN` (or the system user token), `OWNER_ALERT_WHATSAPP`, `OWNER_ALERT_EMAIL`, `LEAD_ASSIGNEES`, `RESEND_API_KEY`, `EMAIL_FROM`, `CRON_SECRET`, `NEXT_PUBLIC_SITE_URL`.
+`META_APP_SECRET`, `META_LEAD_ADS_VERIFY_TOKEN`, `META_PAGE_ACCESS_TOKEN` or `META_SYSTEM_USER_TOKEN`, `META_BUSINESS_ID`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN` (or the system user token), `OWNER_ALERT_WHATSAPP`, `OWNER_ALERT_EMAIL`, `LEAD_ASSIGNEES`, `RESEND_API_KEY`, `EMAIL_FROM`, `CRON_SECRET`, `NEXT_PUBLIC_SITE_URL`. Click-to-WhatsApp Slack DMs also need `SLACK_BOT_TOKEN` (`SLACK_AYUSH_CHANNEL_ID` defaults to `D0CS7CH77BN`).
 
 Keep `META_ADS_ENABLED` unset or `false` until ads permissions are approved. `META_ADS_ALLOW_ACTIVE` stays `false`. Published ads are PAUSED.
