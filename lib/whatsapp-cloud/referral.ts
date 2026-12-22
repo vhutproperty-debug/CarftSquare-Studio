@@ -1,3 +1,6 @@
+/** Used when Meta omits `referral` on a brand-new Click-to-WhatsApp inbound. */
+export const CTWA_FALLBACK_AD_LABEL = 'Direct / Meta Ad (ad details not attached)';
+
 /** Meta Click-to-WhatsApp referral attached to an inbound Cloud API message. */
 export type WaCtwaReferral = {
   source_url?: string;
@@ -47,4 +50,12 @@ export function normalizeCtwaReferral(raw: unknown): WaCtwaReferral | null {
 export function extractCtwaReferral(message: unknown): WaCtwaReferral | null {
   if (!message || typeof message !== 'object') return null;
   return normalizeCtwaReferral((message as { referral?: unknown }).referral);
+}
+
+/** Synthetic referral so Slack and the 5-parameter Utility template stay non-empty. */
+export function fallbackCtwaReferral(): WaCtwaReferral {
+  return {
+    headline: CTWA_FALLBACK_AD_LABEL,
+    source_type: 'ad',
+  };
 }

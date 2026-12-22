@@ -94,15 +94,31 @@ export async function graph<T = Record<string, unknown>>(
   return json;
 }
 
-async function assertCanSend(): Promise<void> {
+export type WhatsAppSendOptions = {
+  /**
+   * Internal ops alerts (Click-to-WhatsApp lead notices) must still send when
+   * campaign traffic is paused via `ops_settings.wa_send_policy`. Graph/WABA
+   * restriction and WHATSAPP_WABA_SEND_OVERRIDE still apply.
+   */
+  ignoreLocalPause?: boolean;
+};
+
+async function assertCanSend(opts: WhatsAppSendOptions = {}): Promise<void> {
   const decision = await getWhatsAppSendDecision();
-  if (decision.blocked) {
-    throw new WhatsAppApiError(decision.reason || 'WhatsApp sending is blocked because the WABA is restricted.', {
-      code: 131031,
-      retryable: false,
-      kind: 'account_restricted',
-    });
+  if (!decision.blocked) return;
+  if (
+    opts.ignoreLocalPause
+    && decision.localPause
+    && decision.override === 'unrestricted'
+    && !decision.graphRestricted
+  ) {
+    return;
   }
+  throw new WhatsAppApiError(decision.reason || 'WhatsApp sending is blocked because the WABA is restricted.', {
+    code: 131031,
+    retryable: false,
+    kind: 'account_restricted',
+  });
 }
 
 function shouldRetryImmediately(err: WhatsAppApiError): boolean {
@@ -167,8 +183,9 @@ export async function sendTemplate(
   name: string,
   lang: string | undefined,
   components?: TemplateComponent[],
+  opts: WhatsAppSendOptions = {},
 ) {
-  await assertCanSend();
+  await assertCanSend(opts);
   const phoneId = getWhatsAppPhoneNumberId();
   if (!phoneId) throw new WhatsAppApiError('WHATSAPP_PHONE_NUMBER_ID is not configured.', { httpStatus: 503 });
   const payload = {
