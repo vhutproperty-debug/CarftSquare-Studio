@@ -18,7 +18,9 @@ import {
   notifyArunOfCtwaLead,
   sanitizeTemplateParam,
 } from '../lib/whatsapp-cloud/ctwa-whatsapp';
-import { clearWhatsAppSendCache } from '../lib/whatsapp-cloud/send-policy';
+import { CTWA_FALLBACK_AD_LABEL } from '../lib/whatsapp-cloud/referral';
+import { clearWhatsAppSendCache, getWhatsAppSendDecision, pauseWhatsAppSending } from '../lib/whatsapp-cloud/send-policy';
+import { sendTemplate } from '../lib/whatsapp-cloud/client';
 import { createMemoryDb } from './lib/memory-db';
 
 const referral = {
@@ -218,7 +220,14 @@ async function main() {
     async () => ({ ok: false, error: 'template_not_found' }),
   );
   assert.equal(failing.sent, false);
-  assert.equal(await db.collection('wa_ctwa_arun_alerts').findOne({ wamid: 'wamid.CTWA.WA.FAIL' }), null);
+  assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
+    wamid: 'wamid.CTWA.WA.FAIL',
+    recipient: DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+  }))?.status, 'failed');
+  assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
+    wamid: 'wamid.CTWA.WA.FAIL',
+    recipient: DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+  }))?.error, 'template_not_found');
 
   const partialSends: string[] = [];
   const partial = await notifyArunOfCtwaLead(
@@ -232,10 +241,14 @@ async function main() {
   );
   assert.equal(partial.sent, true);
   assert.equal(partialSends.length, 2);
-  assert.equal(await db.collection('wa_ctwa_arun_alerts').findOne({
+  assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
     wamid: 'wamid.CTWA.WA.PARTIAL',
     recipient: DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
-  }), null);
+  }))?.status, 'failed');
+  assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
+    wamid: 'wamid.CTWA.WA.PARTIAL',
+    recipient: DEFAULT_ARUN_ALERT_WHATSAPP_NUMBER,
+  }))?.error, 'arun_failed');
   assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
     wamid: 'wamid.CTWA.WA.PARTIAL',
     recipient: DEFAULT_AYUSH_ALERT_WHATSAPP_NUMBER,
@@ -407,7 +420,10 @@ async function main() {
     assert.equal(waFailEvent?.processingStatus, 'processed');
     assert.equal(slackCalls, 1);
     assert.equal((await db.collection('wa_ctwa_slack_dms').findOne({ wamid: 'wamid.CTWA.PROCESS.WAFAIL' }))?.status, 'sent');
-    assert.equal(await db.collection('wa_ctwa_arun_alerts').findOne({ wamid: 'wamid.CTWA.PROCESS.WAFAIL' }), null);
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.WAFAIL',
+      status: 'failed',
+    }), 2);
 
     slackCalls = 0;
     graphSends.length = 0;
@@ -456,7 +472,213 @@ async function main() {
     assert.equal(missingSaved?.bodyText, 'Hi, is the 2 BHK still available?');
     const missingEvent = await db.collection('wa_webhook_events').findOne({ id: missingAccepted.eventIds[0] });
     assert.equal(missingEvent?.processingStatus, 'processed');
-    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({ wamid: 'wamid.CTWA.PROCESS.NOCONFIG' }), 0);
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.NOCONFIG',
+      status: 'skipped',
+    }), 2);
+
+    enableWhatsAppSendEnv();
+    process.env.SLACK_BOT_TOKEN = 'xoxb-test-token';
+    process.env.ARUN_ALERT_WHATSAPP_NUMBER = '919867525258,919820976076';
+    await pauseWhatsAppSending(db as never, 'WhatsApp account restricted (131031)');
+    await db.collection('ops_settings').updateOne(
+      { id: 'wa_send_policy' },
+      { $set: { paused: true, reason: 'WhatsApp account restricted (131031)' } },
+    );
+    const pausedDecision = await getWhatsAppSendDecision(db as never, async () => ({ snapshot: {
+      accountReviewStatus: 'APPROVED',
+      businessVerificationStatus: 'verified',
+      canSendMessage: 'AVAILABLE',
+      phoneStatus: null,
+      errors: [],
+    }, error: null }));
+    assert.equal(pausedDecision.blocked, true);
+    assert.equal(pausedDecision.localPause, true);
+
+    slackCalls = 0;
+    graphSends.length = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('slack.com')) {
+        slackCalls += 1;
+        return jsonResponse({ ok: true });
+      }
+      if (url.includes('account_review_status')) {
+        return jsonResponse(healthyWaba);
+      }
+      if (url.includes('/messages')) {
+        graphSends.push(init?.body ? JSON.parse(String(init.body)) : null);
+        return jsonResponse({ messages: [{ id: 'wamid.ALERT.PAUSED.1' }] });
+      }
+      return jsonResponse({ error: { message: `unexpected ${url}` } }, 500);
+    }) as typeof fetch;
+
+    let campaignBlocked = false;
+    try {
+      await sendTemplate('919800011122', 'lead_welcome', 'en');
+    } catch (error) {
+      campaignBlocked = error instanceof Error && /paused|restricted/i.test(error.message);
+    }
+    assert.equal(campaignBlocked, true);
+
+    const pausedPayload = ctwaPayload('wamid.CTWA.PROCESS.PAUSED');
+    const pausedAccepted = await acceptCloudWebhook(db as never, JSON.stringify(pausedPayload), pausedPayload);
+    await processCloudWebhookEvent(db as never, pausedAccepted.eventIds[0]);
+    assert.equal(slackCalls, 1);
+    assert.equal((await db.collection('wa_ctwa_slack_dms').findOne({ wamid: 'wamid.CTWA.PROCESS.PAUSED' }))?.status, 'sent');
+    assert.equal(graphSends.length, 2);
+    assert.deepEqual((graphSends as Array<{ to?: string }>).map((row) => row.to).sort(), [
+      '919867525258',
+      '919820976076',
+    ].sort());
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.PAUSED',
+      status: 'sent',
+    }), 2);
+
+    slackCalls = 0;
+    graphSends.length = 0;
+    const slackTexts: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('slack.com')) {
+        slackCalls += 1;
+        const body = init?.body ? JSON.parse(String(init.body)) as { text?: string } : {};
+        slackTexts.push(String(body.text || ''));
+        return jsonResponse({ ok: true });
+      }
+      if (url.includes('account_review_status')) {
+        return jsonResponse(healthyWaba);
+      }
+      if (url.includes('/messages')) {
+        graphSends.push(init?.body ? JSON.parse(String(init.body)) : null);
+        return jsonResponse({ messages: [{ id: 'wamid.ALERT.FALLBACK.1' }] });
+      }
+      return jsonResponse({ error: { message: `unexpected ${url}` } }, 500);
+    }) as typeof fetch;
+
+    const fallbackPayload = {
+      object: 'whatsapp_business_account',
+      entry: [{
+        changes: [{
+          field: 'messages',
+          value: {
+            contacts: [{ wa_id: '919821289544', profile: { name: 'Shailaja' } }],
+            messages: [{
+              from: '919821289544',
+              id: 'wamid.CTWA.PROCESS.FALLBACK',
+              timestamp: '1734768000',
+              type: 'text',
+              text: { body: 'Hello! Can I get more info on this?' },
+            }],
+          },
+        }],
+      }],
+    };
+    const fallbackAccepted = await acceptCloudWebhook(db as never, JSON.stringify(fallbackPayload), fallbackPayload);
+    await processCloudWebhookEvent(db as never, fallbackAccepted.eventIds[0]);
+    assert.equal(slackCalls, 1);
+    assert.match(slackTexts[0] || '', /Direct \/ Meta Ad \(ad details not attached\)/);
+    assert.equal((await db.collection('wa_ctwa_slack_dms').findOne({ wamid: 'wamid.CTWA.PROCESS.FALLBACK' }))?.status, 'sent');
+    assert.equal(graphSends.length, 2);
+    const fallbackBody = graphSends[0] as { template?: { components?: Array<{ parameters?: Array<{ text?: string }> }> } };
+    assert.equal(fallbackBody.template?.components?.[0]?.parameters?.[2]?.text, CTWA_FALLBACK_AD_LABEL);
+    assert.equal(fallbackBody.template?.components?.[0]?.parameters?.[3]?.text, 'Hello! Can I get more info on this?');
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.FALLBACK',
+      status: 'sent',
+    }), 2);
+    const fallbackSaved = await db.collection('wa_messages').findOne({ providerMessageId: 'wamid.CTWA.PROCESS.FALLBACK' });
+    assert.equal(fallbackSaved?.referral, undefined);
+
+    slackCalls = 0;
+    graphSends.length = 0;
+    await db.collection('wa_conversations').insertOne({
+      id: 'conv-campaign-reply',
+      businessWaNumber: '1307101749164145',
+      normalizedPhone: '9811156800',
+      customerWaE164: '919811156800',
+      providerCustomerId: '919811156800',
+      matchStatus: 'unmatched',
+      lastOutboundAt: '2026-12-20T10:00:00.000Z',
+      lastInboundAt: null,
+      unreadCount: 0,
+    });
+    await db.collection('wa_messages').insertOne({
+      id: 'msg-campaign-out',
+      conversationId: 'conv-campaign-reply',
+      providerMessageId: 'wamid.CAMPAIGN.OUT.1',
+      direction: 'outbound',
+      messageType: 'template',
+      bodyText: 'Hi, thanks for your enquiry',
+      status: 'delivered',
+      normalizedPhone: '9811156800',
+    });
+    const campaignReplyPayload = {
+      object: 'whatsapp_business_account',
+      entry: [{
+        changes: [{
+          field: 'messages',
+          value: {
+            contacts: [{ wa_id: '919811156800', profile: { name: 'Campaign Reply' } }],
+            messages: [{
+              from: '919811156800',
+              id: 'wamid.CTWA.PROCESS.CAMPAIGN.REPLY',
+              timestamp: '1734768000',
+              type: 'text',
+              text: { body: 'Not Required' },
+            }],
+          },
+        }],
+      }],
+    };
+    const campaignAccepted = await acceptCloudWebhook(db as never, JSON.stringify(campaignReplyPayload), campaignReplyPayload);
+    await processCloudWebhookEvent(db as never, campaignAccepted.eventIds[0]);
+    assert.equal(slackCalls, 0);
+    assert.equal(graphSends.length, 0);
+    assert.equal(await db.collection('wa_ctwa_slack_dms').findOne({ wamid: 'wamid.CTWA.PROCESS.CAMPAIGN.REPLY' }), null);
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.CAMPAIGN.REPLY',
+    }), 0);
+
+    slackCalls = 0;
+    graphSends.length = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('slack.com')) {
+        slackCalls += 1;
+        return jsonResponse({ ok: true });
+      }
+      if (url.includes('account_review_status')) {
+        return jsonResponse(healthyWaba);
+      }
+      if (url.includes('/messages')) {
+        const body = init?.body ? JSON.parse(String(init.body)) as { to?: string } : {};
+        graphSends.push(body);
+        if (body.to === '919867525258') {
+          return jsonResponse({ error: { message: 'template paused', code: 132015 } }, 400);
+        }
+        return jsonResponse({ messages: [{ id: 'wamid.ALERT.PARTIAL.PROCESS' }] });
+      }
+      return jsonResponse({ error: { message: `unexpected ${url}` } }, 500);
+    }) as typeof fetch;
+    const partialProcessPayload = ctwaPayload('wamid.CTWA.PROCESS.PARTIALFAIL');
+    const partialProcessAccepted = await acceptCloudWebhook(
+      db as never,
+      JSON.stringify(partialProcessPayload),
+      partialProcessPayload,
+    );
+    await processCloudWebhookEvent(db as never, partialProcessAccepted.eventIds[0]);
+    assert.equal(slackCalls, 1);
+    assert.equal((await db.collection('wa_ctwa_slack_dms').findOne({ wamid: 'wamid.CTWA.PROCESS.PARTIALFAIL' }))?.status, 'sent');
+    assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
+      wamid: 'wamid.CTWA.PROCESS.PARTIALFAIL',
+      recipient: '919867525258',
+    }))?.status, 'failed');
+    assert.equal((await db.collection('wa_ctwa_arun_alerts').findOne({
+      wamid: 'wamid.CTWA.PROCESS.PARTIALFAIL',
+      recipient: '919820976076',
+    }))?.status, 'sent');
   } finally {
     globalThis.fetch = originalFetch;
     clearAlertEnv();

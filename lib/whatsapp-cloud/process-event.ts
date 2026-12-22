@@ -12,6 +12,7 @@ import { whatsAppProfileName } from '@/lib/whatsapp-cloud/profile-name';
 import { runInboundMessageAutomations } from '@/lib/whatsapp-cloud/automation';
 import { extractInboundMessageContent } from '@/lib/whatsapp-cloud/inbound-content';
 import { extractCtwaReferral } from '@/lib/whatsapp-cloud/referral';
+import { resolveCtwaAlertReferral } from '@/lib/whatsapp-cloud/ctwa-lead';
 import { notifyAyushOfCtwaLead } from '@/lib/whatsapp-cloud/ctwa-slack';
 import { notifyArunOfCtwaLead } from '@/lib/whatsapp-cloud/ctwa-whatsapp';
 import {
@@ -255,14 +256,19 @@ async function processInbound(db: Db, event: WaWebhookEvent) {
     referral: provider.referral || null,
   });
 
-  if (provider.referral) {
+  const alertReferral = await resolveCtwaAlertReferral(db, {
+    message,
+    conversation,
+    wamid: providerMessageId,
+  });
+  if (alertReferral) {
     const ctwaLead = {
       wamid: providerMessageId,
       phone: waId,
       profileName: profileName || conversation.profileName || null,
       messageText: provider.message,
       messageType: provider.message_content_type,
-      referral: provider.referral,
+      referral: alertReferral,
       timestamp: at,
     };
     const [slackResult, whatsappResult] = await Promise.allSettled([
