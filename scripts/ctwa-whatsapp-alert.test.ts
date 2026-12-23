@@ -18,7 +18,11 @@ import {
   notifyArunOfCtwaLead,
   sanitizeTemplateParam,
 } from '../lib/whatsapp-cloud/ctwa-whatsapp';
-import { CTWA_FALLBACK_AD_LABEL } from '../lib/whatsapp-cloud/referral';
+import { CTWA_FALLBACK_AD_LABEL, fallbackCtwaReferral } from '../lib/whatsapp-cloud/referral';
+import {
+  isCtwaPrefillGreeting,
+  resolveCtwaAlertReferral,
+} from '../lib/whatsapp-cloud/ctwa-lead';
 import { clearWhatsAppSendCache, getWhatsAppSendDecision, pauseWhatsAppSending } from '../lib/whatsapp-cloud/send-policy';
 import { sendTemplate } from '../lib/whatsapp-cloud/client';
 import { createMemoryDb } from './lib/memory-db';
@@ -108,6 +112,13 @@ const healthyWaba = {
 };
 
 async function main() {
+  assert.equal(isCtwaPrefillGreeting('Hello! Can I get more info on this?'), true);
+  assert.equal(isCtwaPrefillGreeting('  hello!   can i get more info on this?  '), true);
+  assert.equal(isCtwaPrefillGreeting('HELLO! CAN I GET MORE INFO ON THIS?'), true);
+  assert.equal(isCtwaPrefillGreeting('Not Required'), false);
+  assert.equal(isCtwaPrefillGreeting('Yes'), false);
+  assert.equal(isCtwaPrefillGreeting('STOP'), false);
+  assert.equal(isCtwaPrefillGreeting('Hello! Can I get more info'), false);
   assert.equal(sanitizeTemplateParam('Hi,\n\nis the\t2 BHK     still available?', 'x'), 'Hi, is the 2 BHK still available?');
   assert.equal(sanitizeTemplateParam('   ', 'Unknown'), 'Unknown');
   assert.equal(formatLeadPhoneForAlert('919811122233'), '+91 9811122233');
@@ -192,6 +203,56 @@ async function main() {
   delete process.env.ARUN_ALERT_WHATSAPP_TEMPLATE;
 
   const db = createMemoryDb();
+  await db.collection('wa_conversations').insertOne({
+    id: 'conv-unit-prior-outbound',
+    lastOutboundAt: '2026-12-20T10:00:00.000Z',
+  });
+  await db.collection('wa_messages').insertOne({
+    conversationId: 'conv-unit-prior-outbound',
+    providerMessageId: 'wamid.UNIT.OUT.1',
+    direction: 'outbound',
+    bodyText: 'Oberoi owner campaign',
+  });
+  await db.collection('wa_messages').insertOne({
+    conversationId: 'conv-unit-prior-outbound',
+    providerMessageId: 'wamid.UNIT.IN.OLD',
+    direction: 'inbound',
+    bodyText: 'Yes',
+  });
+  const priorConversation = { id: 'conv-unit-prior-outbound', lastOutboundAt: '2026-12-20T10:00:00.000Z' };
+  assert.deepEqual(
+    await resolveCtwaAlertReferral(db as never, {
+      message: { type: 'text', text: { body: '  Hello!   Can I get more info on this? ' } },
+      conversation: priorConversation,
+      wamid: 'wamid.UNIT.GREETING',
+    }),
+    fallbackCtwaReferral(),
+  );
+  assert.equal(
+    await resolveCtwaAlertReferral(db as never, {
+      message: { type: 'text', text: { body: 'Not Required' } },
+      conversation: priorConversation,
+      wamid: 'wamid.UNIT.CAMPAIGN.REPLY',
+    }),
+    null,
+  );
+  assert.equal(
+    await resolveCtwaAlertReferral(db as never, {
+      message: { type: 'text', text: { body: 'Yes' } },
+      conversation: priorConversation,
+      wamid: 'wamid.UNIT.YES',
+    }),
+    null,
+  );
+  assert.equal(
+    await resolveCtwaAlertReferral(db as never, {
+      message: { type: 'text', text: { body: 'STOP' } },
+      conversation: priorConversation,
+      wamid: 'wamid.UNIT.STOP',
+    }),
+    null,
+  );
+
   const sends: Array<ReturnType<typeof buildCtwaWhatsAppTemplatePayload>> = [];
   const sender = async (input: ReturnType<typeof buildCtwaWhatsAppTemplatePayload>) => {
     sends.push(input);
@@ -640,6 +701,96 @@ async function main() {
     assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
       wamid: 'wamid.CTWA.PROCESS.CAMPAIGN.REPLY',
     }), 0);
+
+    slackCalls = 0;
+    graphSends.length = 0;
+    slackTexts.length = 0;
+    await db.collection('wa_conversations').insertOne({
+      id: 'conv-prior-outbound-ctwa',
+      businessWaNumber: '1307101749164145',
+      normalizedPhone: '9820123456',
+      customerWaE164: '919820123456',
+      providerCustomerId: '919820123456',
+      matchStatus: 'unmatched',
+      lastOutboundAt: '2026-12-18T09:00:00.000Z',
+      lastInboundAt: '2026-12-18T09:05:00.000Z',
+      unreadCount: 0,
+    });
+    await db.collection('wa_messages').insertOne({
+      id: 'msg-prior-campaign-out',
+      conversationId: 'conv-prior-outbound-ctwa',
+      providerMessageId: 'wamid.PRIOR.CAMPAIGN.OUT.1',
+      direction: 'outbound',
+      messageType: 'template',
+      bodyText: 'Hi, this is CraftSquare regarding your Oberoi listing',
+      status: 'delivered',
+      normalizedPhone: '9820123456',
+    });
+    await db.collection('wa_messages').insertOne({
+      id: 'msg-prior-campaign-in',
+      conversationId: 'conv-prior-outbound-ctwa',
+      providerMessageId: 'wamid.PRIOR.CAMPAIGN.IN.1',
+      direction: 'inbound',
+      messageType: 'text',
+      bodyText: 'Yes',
+      status: 'received',
+      normalizedPhone: '9820123456',
+    });
+    const priorGreetingPayload = {
+      object: 'whatsapp_business_account',
+      entry: [{
+        changes: [{
+          field: 'messages',
+          value: {
+            contacts: [{ wa_id: '919820123456', profile: { name: 'Oberoi Owner' } }],
+            messages: [{
+              from: '919820123456',
+              id: 'wamid.CTWA.PROCESS.PRIOR.GREETING',
+              timestamp: '1734768000',
+              type: 'text',
+              text: { body: '  hello!   can i get more info on this?  ' },
+            }],
+          },
+        }],
+      }],
+    };
+    const priorGreetingAccepted = await acceptCloudWebhook(
+      db as never,
+      JSON.stringify(priorGreetingPayload),
+      priorGreetingPayload,
+    );
+    await processCloudWebhookEvent(db as never, priorGreetingAccepted.eventIds[0]);
+    assert.equal(slackCalls, 1);
+    assert.match(slackTexts[0] || '', /Direct \/ Meta Ad \(ad details not attached\)/);
+    assert.equal((await db.collection('wa_ctwa_slack_dms').findOne({
+      wamid: 'wamid.CTWA.PROCESS.PRIOR.GREETING',
+    }))?.status, 'sent');
+    assert.equal(graphSends.length, 2);
+    const priorGreetingBody = graphSends[0] as { template?: { components?: Array<{ parameters?: Array<{ text?: string }> }> } };
+    assert.equal(priorGreetingBody.template?.components?.[0]?.parameters?.[2]?.text, CTWA_FALLBACK_AD_LABEL);
+    assert.equal(priorGreetingBody.template?.components?.[0]?.parameters?.[3]?.text, 'hello! can i get more info on this?');
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.PRIOR.GREETING',
+      status: 'sent',
+    }), 2);
+    const priorGreetingSaved = await db.collection('wa_messages').findOne({
+      providerMessageId: 'wamid.CTWA.PROCESS.PRIOR.GREETING',
+    });
+    assert.equal(priorGreetingSaved?.referral, undefined);
+
+    slackCalls = 0;
+    graphSends.length = 0;
+    await db.collection('wa_webhook_events').updateOne(
+      { id: priorGreetingAccepted.eventIds[0] },
+      { $set: { processingStatus: 'failed' } },
+    );
+    await processCloudWebhookEvent(db as never, priorGreetingAccepted.eventIds[0]);
+    assert.equal(slackCalls, 0);
+    assert.equal(graphSends.length, 0);
+    assert.equal(await db.collection('wa_ctwa_arun_alerts').countDocuments({
+      wamid: 'wamid.CTWA.PROCESS.PRIOR.GREETING',
+      status: 'sent',
+    }), 2);
 
     slackCalls = 0;
     graphSends.length = 0;

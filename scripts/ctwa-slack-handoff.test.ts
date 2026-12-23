@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { acceptCloudWebhook, processCloudWebhookEvent } from '../lib/whatsapp-cloud/process-event';
 import { extractCtwaReferral } from '../lib/whatsapp-cloud/referral';
+import { isCtwaPrefillGreeting } from '../lib/whatsapp-cloud/ctwa-lead';
 import {
   DEFAULT_SLACK_AYUSH_CHANNEL_ID,
   formatCtwaSlackMessage,
@@ -53,6 +54,9 @@ async function main() {
   assert.equal(extractCtwaReferral({ text: { body: 'hi' } }), null);
   assert.deepEqual(extractCtwaReferral({ referral }), referral);
   assert.equal(extractCtwaReferral({ referral: {} }), null);
+  assert.equal(isCtwaPrefillGreeting('Hello! Can I get more info on this?'), true);
+  assert.equal(isCtwaPrefillGreeting(' hello!  can i get more info on this? '), true);
+  assert.equal(isCtwaPrefillGreeting('Not Required'), false);
 
   const formatted = formatCtwaSlackMessage({
     wamid: 'wamid.CTWA.1',
@@ -196,6 +200,89 @@ async function main() {
     assert.equal(fetchCalls, 1);
     const dm = await db.collection('wa_ctwa_slack_dms').findOne({ wamid: 'wamid.CTWA.RETRY' });
     assert.equal(dm?.status, 'sent');
+
+    await db.collection('wa_conversations').insertOne({
+      id: 'conv-slack-prior-outbound',
+      businessWaNumber: 'whatsapp_cloud',
+      normalizedPhone: '9820765432',
+      customerWaE164: '919820765432',
+      providerCustomerId: '919820765432',
+      matchStatus: 'unmatched',
+      lastOutboundAt: '2026-12-18T09:00:00.000Z',
+      lastInboundAt: '2026-12-18T09:05:00.000Z',
+      unreadCount: 0,
+    });
+    await db.collection('wa_messages').insertOne({
+      id: 'msg-slack-prior-out',
+      conversationId: 'conv-slack-prior-outbound',
+      providerMessageId: 'wamid.SLACK.PRIOR.OUT.1',
+      direction: 'outbound',
+      messageType: 'template',
+      bodyText: 'Oberoi owner campaign',
+      status: 'delivered',
+      normalizedPhone: '9820765432',
+    });
+    await db.collection('wa_messages').insertOne({
+      id: 'msg-slack-prior-in',
+      conversationId: 'conv-slack-prior-outbound',
+      providerMessageId: 'wamid.SLACK.PRIOR.IN.1',
+      direction: 'inbound',
+      messageType: 'text',
+      bodyText: 'Not Required',
+      status: 'received',
+      normalizedPhone: '9820765432',
+    });
+    const priorGreeting = {
+      object: 'whatsapp_business_account',
+      entry: [{
+        changes: [{
+          field: 'messages',
+          value: {
+            contacts: [{ wa_id: '919820765432', profile: { name: 'Prior Owner' } }],
+            messages: [{
+              from: '919820765432',
+              id: 'wamid.CTWA.SLACK.PRIOR.GREETING',
+              timestamp: '1734768000',
+              type: 'text',
+              text: { body: 'Hello! Can I get more info on this?' },
+            }],
+          },
+        }],
+      }],
+    };
+    fetchCalls = 0;
+    const priorAccepted = await acceptCloudWebhook(db as never, JSON.stringify(priorGreeting), priorGreeting);
+    await processCloudWebhookEvent(db as never, priorAccepted.eventIds[0]);
+    assert.equal(fetchCalls, 1);
+    assert.equal((await db.collection('wa_ctwa_slack_dms').findOne({
+      wamid: 'wamid.CTWA.SLACK.PRIOR.GREETING',
+    }))?.status, 'sent');
+
+    const campaignReply = {
+      object: 'whatsapp_business_account',
+      entry: [{
+        changes: [{
+          field: 'messages',
+          value: {
+            contacts: [{ wa_id: '919820765432', profile: { name: 'Prior Owner' } }],
+            messages: [{
+              from: '919820765432',
+              id: 'wamid.CTWA.SLACK.PRIOR.REPLY',
+              timestamp: '1734768060',
+              type: 'text',
+              text: { body: 'Not Required' },
+            }],
+          },
+        }],
+      }],
+    };
+    fetchCalls = 0;
+    const replyAccepted = await acceptCloudWebhook(db as never, JSON.stringify(campaignReply), campaignReply);
+    await processCloudWebhookEvent(db as never, replyAccepted.eventIds[0]);
+    assert.equal(fetchCalls, 0);
+    assert.equal(await db.collection('wa_ctwa_slack_dms').findOne({
+      wamid: 'wamid.CTWA.SLACK.PRIOR.REPLY',
+    }), null);
   } finally {
     globalThis.fetch = originalFetch;
     delete process.env.SLACK_BOT_TOKEN;
