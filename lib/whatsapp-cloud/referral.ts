@@ -1,4 +1,4 @@
-/** Used when Meta omits `referral` on a brand-new Click-to-WhatsApp inbound. */
+/** Used when Meta omits `referral` on a Click-to-WhatsApp inbound. */
 export const CTWA_FALLBACK_AD_LABEL = 'Direct / Meta Ad (ad details not attached)';
 
 /** Meta Click-to-WhatsApp referral attached to an inbound Cloud API message. */
